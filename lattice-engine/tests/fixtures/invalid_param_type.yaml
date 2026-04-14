@@ -1,0 +1,12 @@
+calc_pack:
+  name: bad-type-pack
+  package: bad_type_pack
+  version: "1.0.0"
+
+calculations:
+  - name: bad_types
+    description: "Parameter with invalid type"
+    parameters:
+      data:
+        type: list
+        required: true

@@ -1,0 +1,13 @@
+calc_pack:
+  name: bad-align-pack
+  package: bad_align_pack
+  version: "1.0.0"
+
+calculations:
+  - name: bad_calc
+    description: "Invalid align value"
+    dependencies:
+      data:
+        source: "market_data:rates"
+        align: outer
+    parameters: {}

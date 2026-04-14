@@ -1,0 +1,13 @@
+calc_pack:
+  name: no-python-req
+  package: no_python_req
+  version: "1.0.0"
+
+calculations:
+  - name: basic_calc
+    description: "Basic calculation"
+    lookback: 10
+    dependencies:
+      data:
+        source: "market_data:some_series"
+    parameters: {}

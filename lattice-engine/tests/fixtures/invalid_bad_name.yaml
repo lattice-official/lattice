@@ -1,0 +1,9 @@
+calc_pack:
+  name: bad-name-pack
+  package: bad_name_pack
+  version: "1.0.0"
+
+calculations:
+  - name: Rolling-Mean
+    description: "Invalid name — uppercase and hyphens"
+    parameters: {}

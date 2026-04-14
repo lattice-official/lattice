@@ -1,0 +1,13 @@
+calc_pack:
+  name: bad-lbp-pack
+  package: bad_lbp_pack
+  version: "1.0.0"
+
+calculations:
+  - name: bad_lookback_ref
+    description: "lookback_param references a parameter that is not declared"
+    lookback_param: window
+    parameters:
+      source:
+        type: string
+        required: true

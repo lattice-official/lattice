@@ -1,0 +1,13 @@
+calc_pack:
+  name: dup-pack
+  package: dup_pack
+  version: "1.0.0"
+
+calculations:
+  - name: my_calc
+    description: "First"
+    parameters: {}
+
+  - name: my_calc
+    description: "Second — duplicate!"
+    parameters: {}

@@ -1,0 +1,5 @@
+calc_pack:
+  name: incomplete-pack
+  # missing 'package' and 'version'
+
+calculations: []

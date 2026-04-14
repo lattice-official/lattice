@@ -1,0 +1,66 @@
+calc_pack:
+  name: test-align-pack
+  package: test_align_pack
+  version: "1.0.0"
+
+calculations:
+  - name: spread
+    description: "Difference between two series with inner alignment"
+    dependencies:
+      series_a:
+        source: { param: a }
+        align: inner
+      series_b:
+        source: { param: b }
+        align: inner
+    parameters:
+      a:
+        type: string
+        required: true
+      b:
+        type: string
+        required: true
+
+  - name: rate_vs_macro
+    description: "Rate vs macro with per-dep alignment"
+    dependencies:
+      rate:
+        source: { param: rate }
+        align: inner
+      macro:
+        source: { param: macro }
+        align: ffill
+    parameters:
+      rate:
+        type: string
+        required: true
+      macro:
+        type: string
+        required: true
+
+  - name: configurable_diff
+    description: "Diff with caller-specified alignment"
+    dependencies:
+      a:
+        source: { param: source_a }
+        align: { param: align_mode }
+      b:
+        source: { param: source_b }
+        align: { param: align_mode }
+    parameters:
+      source_a:
+        type: string
+        required: true
+      source_b:
+        type: string
+        required: true
+      align_mode:
+        type: string
+        required: true
+
+  - name: no_align
+    description: "Dependency with no align specified"
+    dependencies:
+      data:
+        source: "market_data:rates"
+    parameters: {}

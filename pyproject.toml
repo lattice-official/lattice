@@ -1,0 +1,69 @@
+[project]
+name = "lattice"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "lattice-engine",
+]
+
+[tool.uv.workspace]
+members = [
+    "lattice-sdk",
+    "lattice-engine",
+    "lattice-transforms",
+    "lattice-starter",
+]
+
+[tool.uv.sources]
+lattice-sdk = { workspace = true }
+lattice-engine = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.9",
+    "mypy>=1.10",
+    "pre-commit>=4.0",
+    "pandas>=2.0",
+    "yfinance>=0.2",
+]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = [
+    "lattice-sdk/src",
+    "lattice-engine/src",
+    "lattice-transforms/src",
+    "lattice-starter/src",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# Dep(), Param() in argument defaults are idiomatic for the Lattice SDK.
+"lattice-transforms/src/**" = ["B008"]
+"lattice-starter/src/**" = ["B008"]
+"lattice-sdk/src/**" = ["B008"]
+# Depends(), Query() in argument defaults are idiomatic for FastAPI.
+"lattice-engine/src/lattice_engine/api/**" = ["B008"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+
+[tool.pytest.ini_options]
+testpaths = [
+    "lattice-sdk/tests",
+    "lattice-engine/tests",
+    "lattice-transforms/tests",
+    "lattice-starter/tests",
+]
+asyncio_mode = "auto"
+markers = [
+    "e2e: end-to-end tests requiring real workers and database",
+]

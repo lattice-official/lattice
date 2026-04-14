@@ -1,0 +1,12 @@
+calc_pack:
+  name: no-source-pack
+  package: no_source_pack
+  version: "1.0.0"
+
+calculations:
+  - name: no_source
+    description: "Dependency missing required source field"
+    dependencies:
+      data:
+        params: {}
+    parameters: {}

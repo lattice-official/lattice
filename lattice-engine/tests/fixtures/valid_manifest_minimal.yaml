@@ -1,0 +1,6 @@
+calc_pack:
+  name: minimal-pack
+  package: minimal_pack
+  version: "0.1.0"
+
+calculations: []

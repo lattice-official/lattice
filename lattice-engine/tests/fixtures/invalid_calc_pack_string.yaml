@@ -1,0 +1,3 @@
+# Old-style manifest with calc_pack as a plain string (no longer valid)
+calc_pack: my-old-pack
+calculations: []

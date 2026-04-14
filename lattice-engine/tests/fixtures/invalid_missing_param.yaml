@@ -1,0 +1,15 @@
+calc_pack:
+  name: missing-param-pack
+  package: missing_param_pack
+  version: "1.0.0"
+
+calculations:
+  - name: bad_dep
+    description: "References param 'source' in dep but does not declare it"
+    dependencies:
+      data:
+        source: { param: source }
+    parameters:
+      window:
+        type: int
+        required: true

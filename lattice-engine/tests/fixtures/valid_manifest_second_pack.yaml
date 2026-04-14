@@ -1,0 +1,21 @@
+calc_pack:
+  name: second-pack
+  package: second_pack
+  version: "2.0.0"
+  requires_python: ">=3.12"
+
+calculations:
+  - name: alpha_calc
+    description: "A calculation in the second pack"
+    lookback: 30
+    dependencies:
+      input:
+        source: "market_data:alpha_series"
+    parameters: {}
+
+  - name: beta_calc
+    description: "Depends on rolling_mean from another pack"
+    dependencies:
+      upstream:
+        source: rolling_mean
+    parameters: {}

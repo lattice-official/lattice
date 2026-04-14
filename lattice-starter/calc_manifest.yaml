@@ -1,0 +1,35 @@
+# Lattice Starter — Calc Pack Manifest
+calc_pack:
+  name: lattice-starter
+  package: lattice_starter
+  version: "0.1.0"
+  requires_python: ">=3.13"
+
+calculations:
+  - name: scaled
+    description: "Multiply a series by a constant factor"
+    lookback: 0
+    dependencies:
+      data:
+        source: { param: source }
+    parameters:
+      source:
+        type: string
+        required: true
+      factor:
+        type: float
+        required: true
+
+  - name: rolling_change
+    description: "Difference between current value and value N days ago"
+    lookback_param: window
+    dependencies:
+      data:
+        source: { param: source }
+    parameters:
+      source:
+        type: string
+        required: true
+      window:
+        type: int
+        required: true

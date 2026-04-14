@@ -1,0 +1,48 @@
+calc_pack:
+  name: test-pack
+  package: test_pack
+  version: "1.0.0"
+  requires_python: ">=3.13"
+
+calculations:
+  - name: rolling_mean
+    description: "Rolling arithmetic mean over a configurable window"
+    lookback_param: window
+    dependencies:
+      data:
+        source: { param: source }
+    parameters:
+      source:
+        type: string
+        required: true
+      window:
+        type: int
+        required: true
+
+  - name: realized_vol
+    description: "Annualized realized volatility"
+    lookback: 252
+    dependencies:
+      rates:
+        source: "market_data:aapl_close"
+    parameters: {}
+
+  - name: simple_calc
+    description: "A simple calculation with no dependencies"
+    parameters:
+      factor:
+        type: float
+        required: true
+
+  - name: mixed_dep
+    description: "Dependency with mixed literal and param-ref params"
+    dependencies:
+      upstream:
+        source: rolling_mean
+        params:
+          source: { param: input_source }
+          window: 20
+    parameters:
+      input_source:
+        type: string
+        required: true
