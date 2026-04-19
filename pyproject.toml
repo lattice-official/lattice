@@ -11,6 +11,7 @@ members = [
     "lattice-sdk",
     "lattice-engine",
     "lattice-transforms",
+    "lattice-macro-transforms",
     "lattice-starter",
 ]
 
@@ -37,6 +38,7 @@ src = [
     "lattice-sdk/src",
     "lattice-engine/src",
     "lattice-transforms/src",
+    "lattice-macro-transforms/src",
     "lattice-starter/src",
 ]
 
@@ -46,6 +48,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.ruff.lint.per-file-ignores]
 # Dep(), Param() in argument defaults are idiomatic for the Lattice SDK.
 "lattice-transforms/src/**" = ["B008"]
+"lattice-macro-transforms/src/**" = ["B008"]
 "lattice-starter/src/**" = ["B008"]
 "lattice-sdk/src/**" = ["B008"]
 # Depends(), Query() in argument defaults are idiomatic for FastAPI.
@@ -62,6 +65,7 @@ testpaths = [
     "lattice-sdk/tests",
     "lattice-engine/tests",
     "lattice-transforms/tests",
+    "lattice-macro-transforms/tests",
     "lattice-starter/tests",
 ]
 asyncio_mode = "auto"

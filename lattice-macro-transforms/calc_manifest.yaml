@@ -1,0 +1,284 @@
+# Lattice Macro Transforms — Calc Pack Manifest
+calc_pack:
+  name: lattice-macro-transforms
+  package: lattice_macro_transforms
+  version: "0.1.0"
+  requires_python: ">=3.13"
+
+calculations:
+  # --- Difference transforms (diffs.py) ---
+
+  - name: yoy
+    description: "Year-over-year change. Frequency-aware shift (12 for M, 4 for Q, 52 for W, 252 bd for D)."
+    lookback: { n: 1, unit: obs }
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+      mode:
+        type: string
+        required: true
+
+  - name: mom
+    description: "Month-over-month change (supports D/W/M). Frequency-aware shift."
+    lookback: { n: 1, unit: obs }
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+      mode:
+        type: string
+        required: true
+
+  - name: qoq
+    description: "Quarter-over-quarter change (supports D/W/M/Q). Frequency-aware shift."
+    lookback: { n: 1, unit: obs }
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+      mode:
+        type: string
+        required: true
+
+  - name: wow
+    description: "Week-over-week change (supports D/W). Frequency-aware shift."
+    lookback: { n: 1, unit: obs }
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+      mode:
+        type: string
+        required: true
+
+  - name: log_diff
+    description: "Log first-difference: log(x_t) - log(x_{t-1})."
+    lookback: { n: 1, unit: obs }
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+
+  - name: saar
+    description: "Seasonally-adjusted annualized rate. Annualization factor from producer frequency (12 M, 4 Q, 52 W)."
+    lookback: { n: 1, unit: obs }
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+
+  # --- Seasonal adjustment (seasonal.py) ---
+
+  - name: stl_seasadj
+    description: "STL-based seasonal adjustment: returns series - seasonal component."
+    lookback: { n: 36, unit: obs }
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+      period:
+        type: int
+        required: true
+
+  - name: x13_seasadj
+    description: "X-13ARIMA-SEATS seasonal adjustment (optional Census binary). Publication-grade."
+    lookback: { n: 36, unit: obs }
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+
+  # --- Trend/cycle filters (filters.py) ---
+
+  - name: hp_trend
+    description: "Hodrick-Prescott trend component. lamb default 1600 (quarterly). Hamilton (2018) endpoint-bias caveat applies — not recommended for real-time."
+    lookback: 0
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+      lamb:
+        type: float
+        required: true
+
+  - name: hp_cycle
+    description: "Hodrick-Prescott cycle component. lamb default 1600 (quarterly). Hamilton (2018) endpoint-bias caveat applies."
+    lookback: 0
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+      lamb:
+        type: float
+        required: true
+
+  - name: bk_filter
+    description: "Baxter-King band-pass filter. Extracts cycles between periods low and high."
+    lookback: { n: 12, unit: obs }
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+      low:
+        type: int
+        required: true
+      high:
+        type: int
+        required: true
+      K:
+        type: int
+        required: true
+
+  - name: cf_filter
+    description: "Christiano-Fitzgerald band-pass filter. Extracts cycles between periods low and high."
+    lookback: 0
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+      low:
+        type: int
+        required: true
+      high:
+        type: int
+        required: true
+      drift:
+        type: bool
+        required: true
+
+  # --- Deflation (deflate.py) ---
+
+  - name: deflate
+    description: "Deflate nominal to real using a price index. Modes: divide, log_diff."
+    lookback: 0
+    dependencies:
+      nominal:
+        source: { param: nominal }
+        align: inner
+      deflator:
+        source: { param: deflator }
+        align: asof
+    parameters:
+      nominal:
+        type: string
+        required: true
+      deflator:
+        type: string
+        required: true
+      method:
+        type: string
+        required: true
+
+  # --- Scaling (scaling.py) ---
+
+  - name: rebase
+    description: "Rescale series so value at ref_date equals base (default 100). Nearest-previous lookup if ref_date not in index."
+    lookback: 0
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+      ref_date:
+        type: string
+        required: true
+      base:
+        type: float
+        required: true
+
+  - name: winsorize
+    description: "Clip values to a (lower, upper) quantile range. Modes: static, rolling."
+    lookback_param: window
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+      lower:
+        type: float
+        required: true
+      upper:
+        type: float
+        required: true
+      mode:
+        type: string
+        required: true
+      window:
+        type: int
+        required: true
+
+  # --- Resampling (resampling.py) ---
+
+  - name: resample
+    description: "Change series frequency. Auto down- or up-sample based on to_frequency vs source."
+    lookback: 0
+    frequency: D
+    dependencies:
+      series:
+        source: { param: source }
+        align: inner
+    parameters:
+      source:
+        type: string
+        required: true
+      to_frequency:
+        type: string
+        required: true
+      how:
+        type: string
+        required: true
