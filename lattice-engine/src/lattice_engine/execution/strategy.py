@@ -558,7 +558,7 @@ class ExecutionStrategy(ABC):
         compute_end: date,
     ) -> pd.Series:
         """Gather inputs, apply alignment, dispatch to worker."""
-        inputs, input_names = self._gather_and_align_inputs(
+        inputs, input_names, input_frequencies = self._gather_and_align_inputs(
             node, dag, node_outputs, compute_start, compute_end
         )
 
@@ -567,6 +567,7 @@ class ExecutionStrategy(ABC):
             inputs=inputs,
             input_names=input_names,
             params=node.resolved_params,
+            input_frequencies=input_frequencies,
         )
 
         result = await self._workers.dispatch(node.calc_name, request)
@@ -591,10 +592,17 @@ class ExecutionStrategy(ABC):
         node_outputs: dict[str, pd.Series],
         start: date,
         end: date,
-    ) -> tuple[dict[str, bytes], list[str]]:
-        """Gather dep outputs, apply alignment, serialize to Arrow IPC."""
+    ) -> tuple[dict[str, bytes], list[str], dict[str, str]]:
+        """Gather dep outputs, apply alignment, serialize to Arrow IPC.
+
+        Returns ``(inputs, input_names, input_frequencies)`` — the third element
+        is the per-input producer frequency (from the edge's child DAGNode),
+        propagated to workers so calc code can read ``series.attrs['frequency']``
+        (e.g. YoY on monthly shifts 12, on quarterly shifts 4).
+        """
         raw_inputs: dict[str, pd.Series] = {}
         align_modes: dict[str, str | None] = {}
+        frequencies: dict[str, str] = {}
 
         for edge in dag.edges:
             if edge.parent_id == node.id:
@@ -602,6 +610,7 @@ class ExecutionStrategy(ABC):
                 sliced = self._trim_to_range(dep_output, start, end)
                 raw_inputs[edge.arg_name] = sliced
                 align_modes[edge.arg_name] = edge.align
+                frequencies[edge.arg_name] = dag.nodes[edge.child_id].frequency
 
         # Apply alignment
         aligned = apply_alignment(raw_inputs, align_modes)
@@ -609,8 +618,9 @@ class ExecutionStrategy(ABC):
         # Serialize to Arrow IPC
         input_names = sorted(aligned.keys())
         inputs = {name: serialize_series(aligned[name]) for name in input_names}
+        input_frequencies = {name: frequencies[name] for name in input_names}
 
-        return inputs, input_names
+        return inputs, input_names, input_frequencies
 
     # ------------------------------------------------------------------
     # Utilities

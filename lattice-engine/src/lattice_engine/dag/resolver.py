@@ -169,10 +169,15 @@ class DAGResolver:
         is the value the ``DataInjectionService`` writes with, so the DAG
         resolver must match it to keep inject-written and engine-fetched
         rows pointing at the same ``calc_series`` row.
+
+        Frequency is pulled from the provider's config (``CoreDataProviderConfig.frequency``)
+        so downstream calcs see the correct ``series.attrs['frequency']`` —
+        e.g. YoY on a monthly CPI source shifts 12, not 21bd.
         """
         params_hash = ""
         node_id = f"{source}:{params_hash}"
         if node_id not in nodes:
+            frequency = self._core_data.get_frequency(source)
             nodes[node_id] = DAGNode(
                 id=node_id,
                 calc_name=source,
@@ -181,7 +186,7 @@ class DAGResolver:
                 calc_pack="__core__",
                 lookback=Lookback(0, "bd"),
                 is_core_data=True,
-                frequency="D",
+                frequency=frequency,
             )
         return node_id
 

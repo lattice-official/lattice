@@ -13,12 +13,23 @@ class CoreDataRegistry:
 
     def __init__(self) -> None:
         self._providers: dict[str, CoreDataProvider] = {}
+        self._frequencies: dict[str, str] = {}  # prefix -> "D"/"W"/"M"/"Q"/"A"
 
-    def register(self, provider: CoreDataProvider) -> None:
+    def register(self, provider: CoreDataProvider, frequency: str = "D") -> None:
         """Register a provider.  Duplicate prefixes are rejected."""
         if provider.prefix in self._providers:
             raise ValueError(f"Duplicate provider prefix: {provider.prefix!r}")
         self._providers[provider.prefix] = provider
+        self._frequencies[provider.prefix] = frequency
+
+    def get_frequency(self, source: str) -> str:
+        """Return the declared frequency for *source*'s provider.
+
+        Falls back to ``"D"`` for unregistered sources (shouldn't happen in
+        practice — :meth:`is_core_data` gates the call sites).
+        """
+        prefix = source.partition(":")[0]
+        return self._frequencies.get(prefix, "D")
 
     def resolve(self, source: str) -> tuple[CoreDataProvider, str]:
         """Parse a source string and return ``(provider, identifier)``.

@@ -80,6 +80,7 @@ class ComputeRequest:
     inputs: dict[str, bytes] = field(default_factory=dict)
     input_names: list[str] = field(default_factory=list)
     params: dict[str, Any] = field(default_factory=dict)
+    input_frequencies: dict[str, str] = field(default_factory=dict)
 
     def to_control_msg(self) -> dict[str, Any]:
         """Serialize to the JSON control frame expected by the harness."""
@@ -89,6 +90,7 @@ class ComputeRequest:
             "request_id": self.request_id,
             "inputs": self.input_names,
             "params": self.params,
+            "input_frequencies": self.input_frequencies,
         }
 
 

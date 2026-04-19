@@ -254,6 +254,7 @@ def _run_compute(
     input_series: list[pd.Series],  # type: ignore[type-arg]
     params: dict[str, Any] | None = None,
     request_id: str | None = None,
+    input_frequencies: dict[str, str] | None = None,
 ) -> tuple[io.BytesIO, io.BytesIO]:
     """Helper: build stdin, run _handle_compute, return (stdin, protocol_out)."""
     stdin = io.BytesIO()
@@ -263,6 +264,8 @@ def _run_compute(
         "params": params or {},
         "inputs": input_names,
     }
+    if input_frequencies is not None:
+        control["input_frequencies"] = input_frequencies
     if request_id is not None:
         control["request_id"] = request_id
 
@@ -359,6 +362,40 @@ class TestHandleCompute:
         result = _read_series_frame(out)
         expected = series.rolling(window=3).mean()
         pd.testing.assert_series_equal(result, expected, check_freq=False)
+
+    def test_input_frequencies_attach_to_series_attrs(self) -> None:
+        """``input_frequencies`` from the control msg land in ``series.attrs``."""
+        captured: dict[str, Any] = {}
+
+        @calculation
+        def _capture(data: object = Dep("market_data:test")) -> object:
+            captured["freq"] = data.attrs.get("frequency")  # type: ignore[union-attr]
+            return data
+
+        series = _make_test_series(name="data")
+        registry = {"_capture": _capture}
+        _run_compute(
+            registry,
+            "_capture",
+            ["data"],
+            [series],
+            input_frequencies={"data": "M"},
+        )
+        assert captured["freq"] == "M"
+
+    def test_input_frequencies_optional(self) -> None:
+        """Missing ``input_frequencies`` leaves ``attrs['frequency']`` unset."""
+        captured: dict[str, Any] = {}
+
+        @calculation
+        def _capture2(data: object = Dep("market_data:test")) -> object:
+            captured["freq"] = data.attrs.get("frequency")  # type: ignore[union-attr]
+            return data
+
+        series = _make_test_series(name="data")
+        registry = {"_capture2": _capture2}
+        _run_compute(registry, "_capture2", ["data"], [series])
+        assert captured["freq"] is None
 
 
 # ---------------------------------------------------------------------------

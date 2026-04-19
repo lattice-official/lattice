@@ -47,5 +47,5 @@ def create_registry(
                 f"Unknown provider type {cfg.type!r}. "
                 f"Available types: ['builtin_vintage', 'csv']"
             )
-        registry.register(provider)
+        registry.register(provider, frequency=cfg.frequency or "D")
     return registry

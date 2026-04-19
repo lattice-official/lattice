@@ -154,6 +154,7 @@ def _handle_compute(
     calc_name: str = msg["calc"]
     request_id: str | None = msg.get("request_id")
     input_names: list[str] = msg.get("inputs", [])
+    input_frequencies: dict[str, str] = msg.get("input_frequencies", {})
 
     # Always drain the expected binary frames first.
     raw_frames: list[bytes] = [read_message(stdin) for _ in input_names]
@@ -164,11 +165,17 @@ def _handle_compute(
 
         fn = registry[calc_name]
 
-        # Deserialize Arrow IPC frames.
-        series_inputs = {
-            name: deserialize_series(frame)
-            for name, frame in zip(input_names, raw_frames, strict=True)
-        }
+        # Deserialize Arrow IPC frames and attach frequency metadata.
+        # ``series.attrs['frequency']`` lets calcs read the producer's declared
+        # frequency (e.g. YoY picks shift=12 for 'M', 4 for 'Q') without adding
+        # a runtime param every caller must pass.
+        series_inputs: dict[str, Any] = {}
+        for name, frame in zip(input_names, raw_frames, strict=True):
+            series = deserialize_series(frame)
+            freq = input_frequencies.get(name)
+            if freq is not None:
+                series.attrs["frequency"] = freq
+            series_inputs[name] = series
 
         # Resolve scalar Param arguments.
         params: dict[str, Any] = msg.get("params", {})
