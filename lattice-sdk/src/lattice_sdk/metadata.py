@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from lattice_sdk.descriptors import Dep, Param
@@ -26,6 +27,7 @@ class DepMetadata:
     source: str | Param
     params: dict[str, Any]  # values can be literals or Param instances
     align: str | Param | None = None  # "inner", "ffill", Param(), or None
+    as_of: str | date | None = None  # "latest", date, or None (inherit)
 
     def to_dict(self) -> dict[str, Any]:
         def _serialize_value(v: Any) -> Any:
@@ -41,6 +43,10 @@ class DepMetadata:
         }
         if self.align is not None:
             result["align"] = _serialize_value(self.align)
+        if self.as_of is not None:
+            result["as_of"] = (
+                self.as_of if isinstance(self.as_of, str) else str(self.as_of)
+            )
         return result
 
 
@@ -85,6 +91,7 @@ def extract_metadata(fn: Any) -> CalcMetadata:
             source=dep.source,
             params=dict(dep.params),
             align=dep.align,
+            as_of=dep.as_of,
         )
 
     parameters: dict[str, ParamSchema] = {}

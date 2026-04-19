@@ -8,8 +8,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from lattice_engine.api.dependencies import get_engine
-from lattice_engine.api.schemas import CalculateRequest
-from lattice_engine.core.errors import DataNotFoundError
+from lattice_engine.api.schemas import CalculateRequest, CompareRequest
+from lattice_engine.core.errors import DataNotFoundError, VintageNotSupportedError
 from lattice_engine.dag.errors import (
     CycleDetectedError,
     MissingParameterError,
@@ -21,6 +21,7 @@ from lattice_engine.execution.errors import (
     ComputationError,
     CoreDataFetchError,
     InputGatherError,
+    InvalidRequestError,
     StaleDataError,
 )
 from lattice_engine.workers.models import (
@@ -46,7 +47,18 @@ async def calculate(
             start_date=request.date_range.start,
             end_date=request.date_range.end,
             mode=request.mode,
+            as_of=request.as_of,
         )
+    except InvalidRequestError as e:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_request", "message": str(e)},
+        ) from e
+    except VintageNotSupportedError as e:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "vintage_not_supported", "message": str(e)},
+        ) from e
     except UnknownCalculationError as e:
         raise HTTPException(
             status_code=404,
@@ -135,3 +147,81 @@ async def calculate(
         ) from e
 
     return result.to_dict()
+
+
+@router.post("/compare")
+async def compare_vintages(
+    request: CompareRequest,
+    engine: ExecutionEngine = Depends(get_engine),
+) -> dict[str, Any]:
+    """Compare a calculation's output across two point-in-time snapshots.
+
+    Computes the series at both ``as_of_a`` and ``as_of_b``, then returns
+    both series side by side plus their delta.
+    """
+    try:
+        result_a = await engine.execute(
+            calc_name=request.calc,
+            params=request.params,
+            start_date=request.date_range.start,
+            end_date=request.date_range.end,
+            mode="eod",
+            as_of=request.as_of_a,
+        )
+        result_b = await engine.execute(
+            calc_name=request.calc,
+            params=request.params,
+            start_date=request.date_range.start,
+            end_date=request.date_range.end,
+            mode="eod",
+            as_of=request.as_of_b,
+        )
+    except VintageNotSupportedError as e:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "vintage_not_supported", "message": str(e)},
+        ) from e
+    except UnknownCalculationError as e:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "unknown_calculation", "message": str(e)},
+        ) from e
+    except ValueError as e:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_request", "message": str(e)},
+        ) from e
+
+    # Align on common dates for delta.
+    a = result_a.data
+    b = result_b.data
+    common = a.index.intersection(b.index)
+    a_aligned = a.reindex(common)
+    b_aligned = b.reindex(common)
+    delta = b_aligned - a_aligned
+
+    def _ser(s) -> dict[str, float]:
+        return {
+            str(idx.date() if hasattr(idx, "date") else idx): float(val)
+            for idx, val in s.items()
+        }
+
+    max_abs = float(delta.abs().max()) if len(delta) > 0 else 0.0
+    mean_abs = float(delta.abs().mean()) if len(delta) > 0 else 0.0
+
+    return {
+        "calc": request.calc,
+        "params": request.params,
+        "as_of_a": str(request.as_of_a),
+        "as_of_b": str(request.as_of_b),
+        "series_a": _ser(a),
+        "series_b": _ser(b),
+        "delta": _ser(delta.dropna()),
+        "summary": {
+            "dates_compared": len(common),
+            "dates_only_in_a": len(a.index.difference(b.index)),
+            "dates_only_in_b": len(b.index.difference(a.index)),
+            "max_abs_delta": max_abs,
+            "mean_abs_delta": mean_abs,
+        },
+    }

@@ -53,3 +53,7 @@ class StaleDataError(ExecutionError):
     def __init__(self, source: str, message: str) -> None:
         self.source = source
         super().__init__(message)
+
+
+class InvalidRequestError(ExecutionError):
+    """Request combines incompatible options (e.g. ``as_of`` + live mode)."""

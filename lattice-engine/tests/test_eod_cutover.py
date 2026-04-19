@@ -18,6 +18,7 @@ import pytest_asyncio
 from lattice_engine.cache.store import CacheStore
 from lattice_engine.core.injection import DataInjectionService
 from lattice_engine.core.live_store import LiveDataStore
+from lattice_engine.core.provider import FetchResult
 from lattice_engine.core.staleness import StalenessConfig, StalenessManager
 from lattice_engine.dag.hashing import compute_params_hash
 from lattice_engine.dag.models import DAGNode, ResolvedDAG
@@ -73,13 +74,11 @@ class TestEodCutoverFlow:
 
         # Setup: core data mock that returns historical
         core_data = MagicMock()
-        core_data.fetch = AsyncMock(
-            side_effect=lambda src, s, e: pd.Series(
-                1.0,
-                index=pd.bdate_range(s, e),
-                dtype=float,
-            )
-        )
+        def _fetch(src, s, e):
+            series = pd.Series(1.0, index=pd.bdate_range(s, e), dtype=float)
+            vintages = {idx.date(): idx.date() for idx in series.index}
+            return FetchResult(data=series, vintages=vintages)
+        core_data.fetch = AsyncMock(side_effect=_fetch)
         core_data.is_core_data.return_value = True
         core_data.resolve = MagicMock(
             return_value=("market_data", "x")
@@ -135,11 +134,11 @@ class TestEodCutoverFlow:
         live_ctx = _make_live_ctx(live_store)
 
         core_data = MagicMock()
-        core_data.fetch = AsyncMock(
-            side_effect=lambda src, s, e: pd.Series(
-                1.0, index=pd.bdate_range(s, e), dtype=float,
-            )
-        )
+        def _fetch(src, s, e):
+            series = pd.Series(1.0, index=pd.bdate_range(s, e), dtype=float)
+            vintages = {idx.date(): idx.date() for idx in series.index}
+            return FetchResult(data=series, vintages=vintages)
+        core_data.fetch = AsyncMock(side_effect=_fetch)
         core_data.is_core_data.return_value = True
         core_data.resolve = MagicMock(return_value=("market_data", "x"))
 

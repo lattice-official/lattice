@@ -99,14 +99,27 @@ async def client(db_engine):
     # Core data — return synthetic data
     core_data = CoreDataRegistry()
 
+    from lattice_engine.core.provider import FetchResult
+
     class FakeCoreProvider:
         def __init__(self):
             self.prefix = "market_data"
             self._data = _make_series(date(2024, 1, 2), date(2025, 12, 31), 4.5)
 
-        async def fetch(self, identifier: str, start: date, end: date) -> pd.Series:
+        def supports_vintage(self) -> bool:
+            return False
+
+        async def fetch(
+            self,
+            identifier: str,
+            start: date,
+            end: date,
+            as_of: date | None = None,
+        ) -> FetchResult:
             mask = (self._data.index.date >= start) & (self._data.index.date <= end)
-            return self._data[mask]
+            sliced = self._data[mask]
+            vintages = {idx.date(): idx.date() for idx in sliced.index}
+            return FetchResult(data=sliced, vintages=vintages)
 
         async def validate(self) -> None:
             pass

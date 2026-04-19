@@ -13,7 +13,9 @@ from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 
+from lattice_engine.cache.revision_log import RevisionLog
 from lattice_engine.cache.store import CacheStatus, CacheStore
+from lattice_engine.cache.watermark import WatermarkStore
 from lattice_engine.core.registry import CoreDataRegistry
 from lattice_engine.dag.lookback import estimate_calendar_days_for_lookback
 from lattice_engine.dag.models import DAGNode, ResolvedDAG
@@ -33,8 +35,10 @@ class LiveStrategy(ExecutionStrategy):
         workers: WorkerManager,
         core_data: CoreDataRegistry,
         live_ctx: LiveExecutionContext,
+        watermark_store: WatermarkStore | None = None,
+        revision_log: RevisionLog | None = None,
     ) -> None:
-        super().__init__(cache, workers, core_data)
+        super().__init__(cache, workers, core_data, watermark_store, revision_log)
         self._live_ctx = live_ctx
 
     # ------------------------------------------------------------------
@@ -45,6 +49,7 @@ class LiveStrategy(ExecutionStrategy):
         self,
         node: DAGNode,
         node_outputs: dict[str, pd.Series],
+        as_of: date | None = None,
     ) -> NodeComputationLog:
         start_time = time.monotonic()
         assert node.input_range is not None
@@ -110,7 +115,10 @@ class LiveStrategy(ExecutionStrategy):
         node: DAGNode,
         dag: ResolvedDAG,
         node_outputs: dict[str, pd.Series],
+        as_of: date | None = None,
     ) -> NodeComputationLog:
+        # Live mode + as_of is rejected at engine level. Defensive assert.
+        assert as_of is None, "LiveStrategy does not accept as_of"
         assert node.output_range is not None
         assert node.input_range is not None
 

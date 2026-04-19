@@ -37,15 +37,17 @@ class GapResult:
 
 
 _UPSERT_SERIES_SQL = text("""
-    INSERT INTO calc_series (calc_name, params_hash, params_json, calc_pack)
-    VALUES (:calc_name, :params_hash, :params_json, :calc_pack)
-    ON CONFLICT (calc_name, params_hash) DO NOTHING
+    INSERT INTO calc_series (calc_name, params_hash, params_json, calc_pack, as_of)
+    VALUES (:calc_name, :params_hash, :params_json, :calc_pack, :as_of)
+    ON CONFLICT DO NOTHING
     RETURNING id
 """)
 
 _SELECT_SERIES_SQL = text("""
     SELECT id FROM calc_series
-    WHERE calc_name = :calc_name AND params_hash = :params_hash
+    WHERE calc_name = :calc_name
+      AND params_hash = :params_hash
+      AND as_of IS NOT DISTINCT FROM :as_of
 """)
 
 _SELECT_RANGE_SQL = text("""
@@ -87,6 +89,115 @@ _SELECT_CORE_SERIES_SQL = text("""
     ORDER BY calc_name
 """)
 
+# --- Vintage & cache-management extensions (Step 16) --------------------
+
+_UPSERT_VINTAGE_SQL = text("""
+    INSERT INTO calc_data_vintage
+        (series_id, date, source, knowledge_date, min_obs, max_obs)
+    VALUES (:series_id, :date, :source, :knowledge_date, :min_obs, :max_obs)
+    ON CONFLICT (series_id, date, source) DO UPDATE
+        SET knowledge_date = EXCLUDED.knowledge_date,
+            min_obs        = EXCLUDED.min_obs,
+            max_obs        = EXCLUDED.max_obs
+""")
+
+_SELECT_VINTAGES_SQL = text("""
+    SELECT date, source, knowledge_date, min_obs, max_obs
+    FROM calc_data_vintage
+    WHERE series_id = :series_id AND date BETWEEN :start AND :end
+    ORDER BY date, source
+""")
+
+_DELETE_RANGE_SQL = text("""
+    DELETE FROM calc_data
+    WHERE series_id = :series_id AND date BETWEEN :start AND :end
+""")
+
+_DELETE_VINTAGE_RANGE_SQL = text("""
+    DELETE FROM calc_data_vintage
+    WHERE series_id = :series_id AND date BETWEEN :start AND :end
+""")
+
+_DELETE_ALL_DATA_SQL = text("""
+    DELETE FROM calc_data WHERE series_id = :series_id
+""")
+
+_DELETE_ALL_VINTAGE_SQL = text("""
+    DELETE FROM calc_data_vintage WHERE series_id = :series_id
+""")
+
+_RESET_SERIES_RANGE_SQL = text("""
+    UPDATE calc_series
+    SET cached_from = NULL, cached_to = NULL, updated_at = NOW()
+    WHERE id = :series_id
+""")
+
+# After a partial delete, recompute the cached_from/cached_to from what's left.
+_RECOMPUTE_SERIES_RANGE_SQL = text("""
+    UPDATE calc_series
+    SET cached_from = sub.min_d,
+        cached_to   = sub.max_d,
+        updated_at  = NOW()
+    FROM (
+        SELECT MIN(date) AS min_d, MAX(date) AS max_d
+        FROM calc_data WHERE series_id = :series_id
+    ) AS sub
+    WHERE calc_series.id = :series_id
+""")
+
+_GET_STATUS_SQL = text("""
+    SELECT
+        cs.id,
+        cs.cached_from,
+        cs.cached_to,
+        cs.updated_at,
+        cs.calc_pack,
+        cs.params_json,
+        (SELECT COUNT(*) FROM calc_data cd WHERE cd.series_id = cs.id) AS data_points
+    FROM calc_series cs
+    WHERE cs.calc_name = :calc_name
+      AND cs.params_hash = :params_hash
+      AND cs.as_of IS NOT DISTINCT FROM :as_of
+""")
+
+# core_data_vintage writes (BuiltinVintageProvider store of truth).
+_UPSERT_CORE_VINTAGE_SQL = text("""
+    INSERT INTO core_data_vintage
+        (source, observation_date, knowledge_date, value)
+    VALUES (:source, :obs, :kd, :value)
+    ON CONFLICT (source, observation_date, knowledge_date) DO UPDATE
+        SET value = EXCLUDED.value
+""")
+
+_LATEST_KD_FOR_OBS_SQL = text("""
+    SELECT MAX(knowledge_date) FROM core_data_vintage
+    WHERE source = :source AND observation_date = :obs
+""")
+
+# L4b staleness query: find calc dates where a recently-revised observation
+# for one of the upstream sources falls within the calc's effective
+# consumption window.
+#
+# The upper bound is ``cdv.date`` (the calc output date), NOT ``cdv.max_obs``.
+# Rationale: ``max_obs`` records the freshest obs consumed at compute time,
+# but under ``ffill`` alignment a new obs arriving between ``max_obs`` and
+# ``cdv.date`` would now feed into the calc. Using ``cdv.date`` catches that
+# tail case. ``min_obs`` still bounds the lower end to avoid flagging
+# calc dates whose lookback window never covered the revised obs.
+_FIND_STALE_DATES_L4B_SQL = text("""
+    SELECT DISTINCT cdv.date
+    FROM calc_data_vintage cdv
+    JOIN source_revision_log srl
+      ON cdv.source = srl.source
+     AND srl.obs_date BETWEEN cdv.min_obs AND cdv.date
+    LEFT JOIN series_revision_checkpoint ckpt
+      ON ckpt.series_id = cdv.series_id AND ckpt.source = cdv.source
+    WHERE cdv.series_id = :series_id
+      AND cdv.date BETWEEN :start AND :end
+      AND (ckpt.last_event_ts IS NULL OR srl.event_ts > ckpt.last_event_ts)
+    ORDER BY cdv.date
+""")
+
 
 class CacheStore:
     """PostgreSQL-backed cache for computed time series."""
@@ -100,11 +211,15 @@ class CacheStore:
         params_hash: str,
         params: dict[str, Any],
         calc_pack: str,
+        as_of: datetime.date | None = None,
     ) -> int:
         """Get or create a ``calc_series`` row.  Returns ``series_id``.
 
-        Idempotent — calling with the same ``(calc_name, params_hash)``
-        always returns the same id.
+        Idempotent — calling with the same
+        ``(calc_name, params_hash, as_of)`` always returns the same id.
+
+        ``as_of = None`` → latest-tracking series (subject to refresh).
+        ``as_of = <date>`` → point-in-time snapshot (immutable).
         """
         import json
 
@@ -119,6 +234,7 @@ class CacheStore:
                         "params_hash": params_hash,
                         "params_json": params_json,
                         "calc_pack": calc_pack,
+                        "as_of": as_of,
                     },
                 )
                 row = result.fetchone()
@@ -128,9 +244,37 @@ class CacheStore:
                 # Conflict — row already exists
                 result = await session.execute(
                     _SELECT_SERIES_SQL,
-                    {"calc_name": calc_name, "params_hash": params_hash},
+                    {
+                        "calc_name": calc_name,
+                        "params_hash": params_hash,
+                        "as_of": as_of,
+                    },
                 )
                 return result.scalar_one()
+
+    async def get_series_id(
+        self,
+        calc_name: str,
+        params_hash: str,
+        as_of: datetime.date | None = None,
+    ) -> int | None:
+        """Return an existing ``series_id`` or ``None`` if not yet created.
+
+        Non-creating counterpart to :meth:`get_or_create_series`. Used by
+        ``/cache/status`` and ``/cache/invalidate`` where creating a
+        series on lookup would be wrong.
+        """
+        async with self._session_factory() as session:
+            result = await session.execute(
+                _SELECT_SERIES_SQL,
+                {
+                    "calc_name": calc_name,
+                    "params_hash": params_hash,
+                    "as_of": as_of,
+                },
+            )
+            row = result.fetchone()
+        return row[0] if row is not None else None
 
     async def detect_gaps(
         self,
@@ -330,3 +474,207 @@ class CacheStore:
                 await session.execute(_UPSERT_DATA_SQL, all_records)
                 for update in range_updates:
                     await session.execute(_UPDATE_RANGE_SQL, update)
+
+    # ------------------------------------------------------------------
+    # Vintage-aware writes & reads (Step 16 L4b)
+    # ------------------------------------------------------------------
+
+    async def write_vintage_entries(
+        self,
+        series_id: int,
+        entries: list[dict[str, Any]],
+    ) -> None:
+        """Upsert per-(calc_date, source) vintage rows into ``calc_data_vintage``.
+
+        Each entry is a dict with keys ``date``, ``source``,
+        ``knowledge_date``, ``min_obs``, ``max_obs``. Used both for core
+        data rows (``source == calc_name``, ``min_obs == max_obs == date``)
+        and for calc outputs (``source`` = leaf core source, ``min_obs``
+        / ``max_obs`` = the obs-range consumed from that source for that
+        calc date).
+        """
+        if not entries:
+            return
+        records = [{"series_id": series_id, **e} for e in entries]
+        async with self._session_factory() as session:
+            async with session.begin():
+                await session.execute(_UPSERT_VINTAGE_SQL, records)
+
+    async def read_vintages(
+        self,
+        series_id: int,
+        start: datetime.date,
+        end: datetime.date,
+    ) -> list[dict[str, Any]]:
+        """Read ``calc_data_vintage`` rows for ``[start, end]``.
+
+        Returns a list of ``{date, source, knowledge_date, min_obs, max_obs}``.
+        """
+        async with self._session_factory() as session:
+            result = await session.execute(
+                _SELECT_VINTAGES_SQL,
+                {"series_id": series_id, "start": start, "end": end},
+            )
+            rows = result.fetchall()
+        return [
+            {
+                "date": r[0],
+                "source": r[1],
+                "knowledge_date": r[2],
+                "min_obs": r[3],
+                "max_obs": r[4],
+            }
+            for r in rows
+        ]
+
+    # ------------------------------------------------------------------
+    # Targeted invalidation (Step 15 folded in)
+    # ------------------------------------------------------------------
+
+    async def delete_range(
+        self,
+        series_id: int,
+        start: datetime.date,
+        end: datetime.date,
+    ) -> int:
+        """Delete cached rows in ``[start, end]``; return the count deleted.
+
+        Also deletes vintage side-table rows in the same range, and
+        recomputes ``cached_from`` / ``cached_to`` from what remains.
+        """
+        async with self._session_factory() as session:
+            async with session.begin():
+                result = await session.execute(
+                    _DELETE_RANGE_SQL,
+                    {"series_id": series_id, "start": start, "end": end},
+                )
+                deleted = result.rowcount or 0
+                await session.execute(
+                    _DELETE_VINTAGE_RANGE_SQL,
+                    {"series_id": series_id, "start": start, "end": end},
+                )
+                await session.execute(
+                    _RECOMPUTE_SERIES_RANGE_SQL,
+                    {"series_id": series_id},
+                )
+        return deleted
+
+    async def delete_all(self, series_id: int) -> int:
+        """Delete every cached row for *series_id*; reset ``cached_from/to``.
+
+        Returns the count deleted from ``calc_data``.
+        """
+        async with self._session_factory() as session:
+            async with session.begin():
+                result = await session.execute(
+                    _DELETE_ALL_DATA_SQL, {"series_id": series_id}
+                )
+                deleted = result.rowcount or 0
+                await session.execute(
+                    _DELETE_ALL_VINTAGE_SQL, {"series_id": series_id}
+                )
+                await session.execute(
+                    _RESET_SERIES_RANGE_SQL, {"series_id": series_id}
+                )
+        return deleted
+
+    # ------------------------------------------------------------------
+    # Status / observability (Step 15 folded in)
+    # ------------------------------------------------------------------
+
+    async def get_status(
+        self,
+        calc_name: str,
+        params_hash: str,
+        as_of: datetime.date | None = None,
+    ) -> dict[str, Any] | None:
+        """Return coverage info for a (calc_name, params_hash, as_of) series.
+
+        ``None`` when the series has never been created.
+        """
+        async with self._session_factory() as session:
+            result = await session.execute(
+                _GET_STATUS_SQL,
+                {
+                    "calc_name": calc_name,
+                    "params_hash": params_hash,
+                    "as_of": as_of,
+                },
+            )
+            row = result.fetchone()
+        if row is None:
+            return None
+        return {
+            "series_id": row[0],
+            "cached_from": row[1],
+            "cached_to": row[2],
+            "last_updated": row[3],
+            "calc_pack": row[4],
+            "params_json": row[5],
+            "data_points": row[6],
+        }
+
+    # ------------------------------------------------------------------
+    # L4b staleness detection
+    # ------------------------------------------------------------------
+
+    async def write_core_vintage(
+        self,
+        source: str,
+        obs: datetime.date,
+        kd: datetime.date,
+        value: float,
+    ) -> None:
+        """Append or replace a ``core_data_vintage`` row.
+
+        The vintage store is a composite PK on
+        ``(source, observation_date, knowledge_date)``, so identical
+        re-inserts upsert the value. Different ``knowledge_date`` for the
+        same obs appends a new vintage — this is the whole point.
+        """
+        async with self._session_factory() as session:
+            async with session.begin():
+                await session.execute(_UPSERT_CORE_VINTAGE_SQL, {
+                    "source": source, "obs": obs, "kd": kd, "value": value,
+                })
+
+    async def get_max_known_kd(
+        self, source: str, obs: datetime.date
+    ) -> datetime.date | None:
+        """Return the max stored ``knowledge_date`` for ``(source, obs)``.
+
+        ``None`` if no row exists yet in ``core_data_vintage``.
+        """
+        async with self._session_factory() as session:
+            result = await session.execute(
+                _LATEST_KD_FOR_OBS_SQL, {"source": source, "obs": obs}
+            )
+            return result.scalar()
+
+    async def find_stale_dates_l4b(
+        self,
+        series_id: int,
+        start: datetime.date,
+        end: datetime.date,
+    ) -> list[datetime.date]:
+        """Return calc dates in ``[start, end]`` that have been invalidated by
+        new revisions since this series last checkpointed.
+
+        A calc date ``D`` is "stale" iff at least one source's revision log
+        has an event newer than the series' checkpoint whose ``obs_date``
+        falls in ``[min_obs, D]`` for the same source.
+
+        The upper bound is the calc date itself (not ``max_obs``) so the
+        check also catches new observations arriving after the previously-
+        consumed window — e.g. March CPI appearing with kd > obs, which
+        under ``ffill`` alignment would feed into calc dates >= 3/31 even
+        though the 9am compute saw only Feb data.
+
+        Returns an empty list if no revisions apply — the common fast path.
+        """
+        async with self._session_factory() as session:
+            result = await session.execute(
+                _FIND_STALE_DATES_L4B_SQL,
+                {"series_id": series_id, "start": start, "end": end},
+            )
+            return [row[0] for row in result.fetchall()]

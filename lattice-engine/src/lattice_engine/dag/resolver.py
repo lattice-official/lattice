@@ -157,8 +157,14 @@ class DAGResolver:
         source: str,
         nodes: dict[str, DAGNode],
     ) -> str:
-        """Create (or reuse) a core data leaf node."""
-        params_hash = compute_params_hash({})
+        """Create (or reuse) a core data leaf node.
+
+        Core data series use an empty ``params_hash`` by convention — this
+        is the value the ``DataInjectionService`` writes with, so the DAG
+        resolver must match it to keep inject-written and engine-fetched
+        rows pointing at the same ``calc_series`` row.
+        """
+        params_hash = ""
         node_id = f"{source}:{params_hash}"
         if node_id not in nodes:
             nodes[node_id] = DAGNode(

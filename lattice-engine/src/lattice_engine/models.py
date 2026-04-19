@@ -8,5 +8,13 @@ class Base(DeclarativeBase):
 
 
 # Import ORM models so Alembic's Base.metadata picks them up.
-from lattice_engine.cache.models import CalcData as CalcData  # noqa: E402, F401
-from lattice_engine.cache.models import CalcSeries as CalcSeries  # noqa: E402, F401
+from lattice_engine.cache.models import (  # noqa: E402, F401
+    CalcData as CalcData,
+    CalcDataVintage as CalcDataVintage,
+    CalcSeries as CalcSeries,
+    CatalogEntry as CatalogEntry,
+    CoreDataVintage as CoreDataVintage,
+    SeriesRevisionCheckpoint as SeriesRevisionCheckpoint,
+    SourceRevisionLog as SourceRevisionLog,
+    SourceWatermark as SourceWatermark,
+)

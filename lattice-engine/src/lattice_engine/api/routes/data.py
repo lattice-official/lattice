@@ -25,7 +25,12 @@ async def inject_data(
 ) -> InjectResponse:
     try:
         if request.type == "eod":
-            await service.inject_eod(request.source, request.date, request.value)
+            await service.inject_eod(
+                request.source,
+                request.date,
+                request.value,
+                knowledge_date=request.knowledge_date,
+            )
         else:
             await service.inject_live(request.source, request.date, request.value)
     except InvalidSourceError as exc:
@@ -45,7 +50,13 @@ async def inject_batch(
     service: DataInjectionService = Depends(get_injection_service),
 ) -> InjectBatchResponse:
     points = [
-        InjectionPoint(source=p.source, date=p.date, value=p.value, type=p.type)
+        InjectionPoint(
+            source=p.source,
+            date=p.date,
+            value=p.value,
+            type=p.type,
+            knowledge_date=p.knowledge_date,
+        )
         for p in request.points
     ]
     try:

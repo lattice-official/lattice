@@ -121,6 +121,8 @@ def _build_core_only_dag(
 
 
 def _mock_core_data(series: pd.Series | None = None) -> MagicMock:
+    from lattice_engine.core.provider import FetchResult
+
     cd = MagicMock()
 
     async def fetch(source, start_date, end_date):
@@ -128,8 +130,11 @@ def _mock_core_data(series: pd.Series | None = None) -> MagicMock:
             mask = (series.index.date >= start_date) & (
                 series.index.date <= end_date
             )
-            return series[mask]
-        return _make_series(start_date, end_date)
+            sliced = series[mask]
+        else:
+            sliced = _make_series(start_date, end_date)
+        vintages = {idx.date(): idx.date() for idx in sliced.index}
+        return FetchResult(data=sliced, vintages=vintages)
 
     cd.fetch = AsyncMock(side_effect=fetch)
     cd.is_core_data.return_value = True

@@ -25,6 +25,7 @@ class CalculateRequest(BaseModel):
     params: dict[str, Any] = {}
     date_range: DateRange
     mode: Literal["eod", "live"] = "eod"
+    as_of: date | None = None
 
 
 class WorkerRestartRequest(BaseModel):
@@ -49,6 +50,7 @@ class InjectRequest(BaseModel):
     date: date
     value: float
     type: Literal["eod", "live"]
+    knowledge_date: date | None = None
 
 
 class InjectBatchRequest(BaseModel):
@@ -97,3 +99,72 @@ class SourceStatus(BaseModel):
 
 class DataStatusResponse(BaseModel):
     sources: list[SourceStatus]
+
+
+# ---------------------------------------------------------------------------
+# Cache management (Step 15 folded into Step 16)
+# ---------------------------------------------------------------------------
+
+
+class CacheStatusResponse(BaseModel):
+    cached: bool
+    calc: str
+    params: dict[str, Any]
+    as_of: str | None = None
+    immutable: bool = False
+    coverage: dict[str, Any] | None = None
+
+
+class CacheInvalidateRequest(BaseModel):
+    calc: str
+    params: dict[str, Any] = {}
+    start_date: date | None = None
+    end_date: date | None = None
+    as_of: date | None = None
+
+    @model_validator(mode="after")
+    def _range_consistent(self) -> CacheInvalidateRequest:
+        if (self.start_date is None) != (self.end_date is None):
+            raise ValueError(
+                "start_date and end_date must both be provided, or both omitted"
+            )
+        if self.start_date and self.end_date and self.start_date > self.end_date:
+            raise ValueError("start_date must be <= end_date")
+        return self
+
+
+class CacheInvalidateResponse(BaseModel):
+    status: str
+    deleted_points: int
+
+
+# ---------------------------------------------------------------------------
+# Vintage compare
+# ---------------------------------------------------------------------------
+
+
+class CompareRequest(BaseModel):
+    calc: str
+    params: dict[str, Any] = {}
+    date_range: DateRange
+    as_of_a: date
+    as_of_b: date
+
+
+class CompareSummary(BaseModel):
+    dates_compared: int
+    dates_only_in_a: int
+    dates_only_in_b: int
+    max_abs_delta: float
+    mean_abs_delta: float
+
+
+class CompareResponse(BaseModel):
+    calc: str
+    params: dict[str, Any]
+    as_of_a: str
+    as_of_b: str
+    series_a: dict[str, float]
+    series_b: dict[str, float]
+    delta: dict[str, float]
+    summary: CompareSummary

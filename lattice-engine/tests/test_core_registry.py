@@ -7,17 +7,21 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from lattice_engine.core.errors import ConfigurationError, UnknownProviderError
-from lattice_engine.core.provider import CoreDataProvider
+from lattice_engine.core.errors import (
+    ConfigurationError,
+    UnknownProviderError,
+    VintageNotSupportedError,
+)
+from lattice_engine.core.provider import CoreDataProvider, FetchResult
 from lattice_engine.core.registry import CoreDataRegistry
 
 
 # ---------------------------------------------------------------------------
-# Stub provider for unit testing (no filesystem dependency)
+# Stub providers for unit testing (no filesystem dependency)
 # ---------------------------------------------------------------------------
 
 class StubProvider(CoreDataProvider):
-    """Minimal provider that returns canned data."""
+    """Minimal non-vintage provider that returns canned data."""
 
     def __init__(self, prefix: str, data: dict[str, pd.Series] | None = None) -> None:
         self._prefix = prefix
@@ -28,18 +32,48 @@ class StubProvider(CoreDataProvider):
         return self._prefix
 
     async def fetch(
-        self, identifier: str, start_date: date, end_date: date
-    ) -> pd.Series:
+        self,
+        identifier: str,
+        start_date: date,
+        end_date: date,
+        as_of: date | None = None,
+    ) -> FetchResult:
+        if as_of is not None:
+            raise VintageNotSupportedError(f"{self._prefix} does not support as_of")
         if identifier not in self._data:
             from lattice_engine.core.errors import DataNotFoundError
             raise DataNotFoundError(identifier)
-        return self._data[identifier]
+        series = self._data[identifier]
+        vintages = {idx.date(): idx.date() for idx in series.index}
+        return FetchResult(data=series, vintages=vintages)
 
     async def list_identifiers(self) -> list[str]:
         return sorted(self._data)
 
     async def validate(self) -> None:
         pass
+
+
+class VintageStubProvider(StubProvider):
+    """Stub provider that reports it supports vintages."""
+
+    def supports_vintage(self) -> bool:
+        return True
+
+    async def fetch(
+        self,
+        identifier: str,
+        start_date: date,
+        end_date: date,
+        as_of: date | None = None,
+    ) -> FetchResult:
+        # Ignore as_of in this stub — we just prove the call is allowed.
+        if identifier not in self._data:
+            from lattice_engine.core.errors import DataNotFoundError
+            raise DataNotFoundError(identifier)
+        series = self._data[identifier]
+        vintages = {idx.date(): idx.date() for idx in series.index}
+        return FetchResult(data=series, vintages=vintages)
 
 
 class FailingValidateProvider(StubProvider):
@@ -92,11 +126,50 @@ class TestFetch:
         result = await registry.fetch(
             "market_data:rate_10y", date(2024, 1, 2), date(2024, 1, 8)
         )
-        pd.testing.assert_series_equal(result, sample_series)
+        assert isinstance(result, FetchResult)
+        pd.testing.assert_series_equal(result.data, sample_series)
+        # CSV-style vintages: kd == obs for every row
+        assert result.vintages is not None
+        for obs, kd in result.vintages.items():
+            assert obs == kd
 
     async def test_unknown_prefix_raises(self, registry: CoreDataRegistry) -> None:
         with pytest.raises(UnknownProviderError):
             await registry.fetch("other:x", date(2024, 1, 2), date(2024, 1, 8))
+
+    async def test_as_of_rejected_on_non_vintage_provider(
+        self, registry: CoreDataRegistry
+    ) -> None:
+        with pytest.raises(VintageNotSupportedError):
+            await registry.fetch(
+                "market_data:rate_10y",
+                date(2024, 1, 2),
+                date(2024, 1, 8),
+                as_of=date(2023, 12, 31),
+            )
+
+    async def test_as_of_accepted_on_vintage_provider(
+        self, sample_series: pd.Series
+    ) -> None:
+        reg = CoreDataRegistry()
+        reg.register(VintageStubProvider("econ", {"cpi": sample_series}))
+        result = await reg.fetch(
+            "econ:cpi",
+            date(2024, 1, 2),
+            date(2024, 1, 8),
+            as_of=date(2023, 12, 31),
+        )
+        assert isinstance(result, FetchResult)
+
+
+class TestSupportsVintage:
+    def test_non_vintage_returns_false(self, registry: CoreDataRegistry) -> None:
+        assert registry.supports_vintage("market_data:rate_10y") is False
+
+    def test_vintage_returns_true(self, sample_series: pd.Series) -> None:
+        reg = CoreDataRegistry()
+        reg.register(VintageStubProvider("econ", {"cpi": sample_series}))
+        assert reg.supports_vintage("econ:cpi") is True
 
 
 class TestRegister:

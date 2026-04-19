@@ -10,6 +10,7 @@ descriptor, representing a ``{param: name}`` YAML reference.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 
@@ -59,6 +60,7 @@ class DependencySpec:
     source: str | ParamRef
     params: dict[str, Any]  # values can be literals or ParamRef instances
     align: str | ParamRef | None = None  # "inner", "ffill", ParamRef, or None
+    as_of: str | date | None = None  # "latest", date instance, or None (inherit)
 
     def to_dict(self) -> dict[str, Any]:
         def _serialize(v: Any) -> Any:
@@ -72,6 +74,10 @@ class DependencySpec:
         }
         if self.align is not None:
             result["align"] = _serialize(self.align)
+        if self.as_of is not None:
+            result["as_of"] = (
+                self.as_of if isinstance(self.as_of, str) else str(self.as_of)
+            )
         return result
 
 

@@ -9,6 +9,7 @@ validations (duplicate names, dependency target resolution) are handled by
 from __future__ import annotations
 
 import re
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -347,7 +348,36 @@ def _parse_dependencies(
                     f"got {type(align_raw).__name__}",
                 )
 
-        deps[arg_name] = DependencySpec(source=source, params=dep_params, align=align)
+        # --- as_of (optional, Step 16) ---
+        as_of: str | date | None = None
+        as_of_raw = dep_raw.get("as_of")
+        if as_of_raw is not None:
+            if isinstance(as_of_raw, str):
+                if as_of_raw == "latest":
+                    as_of = "latest"
+                else:
+                    try:
+                        as_of = date.fromisoformat(as_of_raw)
+                    except ValueError as exc:
+                        raise ManifestError(
+                            path,
+                            f"{prefix} ('{calc_name}'): dependency '{arg_name}' "
+                            f"'as_of' must be 'latest' or an ISO date "
+                            f"(YYYY-MM-DD), got {as_of_raw!r}",
+                        ) from exc
+            elif isinstance(as_of_raw, date):
+                as_of = as_of_raw
+            else:
+                raise ManifestError(
+                    path,
+                    f"{prefix} ('{calc_name}'): dependency '{arg_name}' "
+                    f"'as_of' must be a string or date, "
+                    f"got {type(as_of_raw).__name__}",
+                )
+
+        deps[arg_name] = DependencySpec(
+            source=source, params=dep_params, align=align, as_of=as_of,
+        )
 
     return deps
 

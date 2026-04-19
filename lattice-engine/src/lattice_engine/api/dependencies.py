@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+from zoneinfo import ZoneInfo
+
 from fastapi import Request
 
+from lattice_engine.batch.runner import BatchRunner
+from lattice_engine.cache.revision_log import RevisionLog
+from lattice_engine.cache.store import CacheStore
+from lattice_engine.cache.watermark import WatermarkStore
+from lattice_engine.catalog.service import CatalogService
 from lattice_engine.core.injection import DataInjectionService
+from lattice_engine.core.registry import CoreDataRegistry
 from lattice_engine.dag.resolver import DAGResolver
 from lattice_engine.execution.engine import ExecutionEngine
 from lattice_engine.registry.registry import FunctionRegistry
@@ -29,3 +37,33 @@ def get_dag_resolver(request: Request) -> DAGResolver:
 
 def get_injection_service(request: Request) -> DataInjectionService:
     return request.app.state.injection_service
+
+
+def get_cache_store(request: Request) -> CacheStore:
+    return request.app.state.cache
+
+
+def get_watermark_store(request: Request) -> WatermarkStore:
+    return request.app.state.watermark_store
+
+
+def get_revision_log(request: Request) -> RevisionLog:
+    return request.app.state.revision_log
+
+
+def get_core_data_registry(request: Request) -> CoreDataRegistry:
+    # Engine exposes the registry via its constructor arg, which app.py
+    # stores on ``app.state.core_data``. Preserve that access path.
+    return request.app.state.core_data
+
+
+def get_catalog_service(request: Request) -> CatalogService:
+    return request.app.state.catalog_service
+
+
+def get_batch_runner(request: Request) -> BatchRunner:
+    return request.app.state.batch_runner
+
+
+def get_market_timezone(request: Request) -> ZoneInfo:
+    return request.app.state.market_timezone

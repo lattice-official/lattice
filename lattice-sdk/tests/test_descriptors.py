@@ -140,3 +140,43 @@ class TestDep:
         assert d.source == Param("source")
         assert d.align == "ffill"
         assert d.params == {"window": Param("w")}
+
+
+# ---------------------------------------------------------------------------
+# Dep(as_of=...) — Step 16
+# ---------------------------------------------------------------------------
+
+
+class TestDepAsOf:
+    def test_default_is_none(self) -> None:
+        assert Dep("src").as_of is None
+
+    def test_latest_string(self) -> None:
+        assert Dep("src", as_of="latest").as_of == "latest"
+
+    def test_specific_date(self) -> None:
+        import datetime as dt
+        d = Dep("src", as_of=dt.date(2024, 12, 31))
+        assert d.as_of == dt.date(2024, 12, 31)
+
+    def test_invalid_string_raises(self) -> None:
+        import pytest as _pytest
+        with _pytest.raises(ValueError, match="latest"):
+            Dep("src", as_of="yesterday")
+
+    def test_invalid_type_raises(self) -> None:
+        import pytest as _pytest
+        with _pytest.raises(TypeError, match="as_of"):
+            Dep("src", as_of=42)  # type: ignore[arg-type]
+
+    def test_repr_includes_as_of(self) -> None:
+        r = repr(Dep("src", as_of="latest"))
+        assert "as_of='latest'" in r
+
+    def test_equality_includes_as_of(self) -> None:
+        import datetime as dt
+        assert Dep("src", as_of="latest") == Dep("src", as_of="latest")
+        assert Dep("src", as_of="latest") != Dep("src")
+        assert Dep("src", as_of=dt.date(2024, 1, 1)) != Dep(
+            "src", as_of=dt.date(2024, 1, 2),
+        )

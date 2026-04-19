@@ -71,6 +71,10 @@ class ExecutionMetadata:
     stale_warnings: list[str] = field(default_factory=list)
     eod_fallback_sources: list[str] = field(default_factory=list)
 
+    # Vintage / PIT fields (Step 16)
+    effective_as_of: date | None = None
+    immutable: bool = False
+
     @property
     def cache_hit_pct(self) -> float:
         if self.dag_nodes == 0:
@@ -96,6 +100,10 @@ class ExecutionMetadata:
             d["live_sources"] = self.live_sources
             d["stale_warnings"] = self.stale_warnings
             d["eod_fallback_sources"] = self.eod_fallback_sources
+        # Vintage / PIT — surface only when engaged.
+        if self.effective_as_of is not None:
+            d["effective_as_of"] = str(self.effective_as_of)
+            d["immutable"] = self.immutable
         return d
 
 

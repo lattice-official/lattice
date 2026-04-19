@@ -14,6 +14,7 @@ import pytest
 import pytest_asyncio
 
 from lattice_engine.cache.store import CacheStatus, CacheStore
+from lattice_engine.core.provider import FetchResult
 from lattice_engine.dag.hashing import compute_params_hash
 from lattice_engine.dag.lookback import estimate_calendar_days_for_lookback
 from lattice_engine.dag.models import DAGEdge, DAGNode, ResolvedDAG
@@ -32,6 +33,12 @@ from lattice_sdk.protocol import deserialize_series, serialize_series
 def _make_series(start: date, end: date, value: float = 1.0) -> pd.Series:
     idx = pd.bdate_range(start, end)
     return pd.Series(value, index=idx, dtype=float)
+
+
+def _to_fetch_result(series: pd.Series) -> FetchResult:
+    """Wrap a pd.Series in a FetchResult with kd==obs for every row."""
+    vintages = {idx.date(): idx.date() for idx in series.index}
+    return FetchResult(data=series, vintages=vintages)
 
 
 def _build_three_node_dag(
@@ -178,7 +185,7 @@ class TestThreeNodeChain:
             mask = (core_series.index.date >= start_date) & (
                 core_series.index.date <= end_date
             )
-            return core_series[mask]
+            return _to_fetch_result(core_series[mask])
 
         core_data.fetch = AsyncMock(side_effect=fetch)
         core_data.is_core_data.return_value = True
@@ -220,7 +227,7 @@ class TestThreeNodeChain:
             mask = (core_series.index.date >= start_date) & (
                 core_series.index.date <= end_date
             )
-            return core_series[mask]
+            return _to_fetch_result(core_series[mask])
 
         core_data.fetch = AsyncMock(side_effect=fetch)
         core_data.is_core_data.return_value = True
@@ -271,7 +278,7 @@ class TestCrossPackDependency:
             mask = (core_series.index.date >= start_date) & (
                 core_series.index.date <= end_date
             )
-            return core_series[mask]
+            return _to_fetch_result(core_series[mask])
 
         core_data.fetch = AsyncMock(side_effect=fetch)
         core_data.is_core_data.return_value = True
@@ -306,11 +313,15 @@ class TestAlignmentIntegration:
         async def fetch(source, start_date, end_date):
             if "market_data:a" in source:
                 # A has weekdays only
-                return _make_series(start_date, end_date, value=10.0)
+                return _to_fetch_result(
+                    _make_series(start_date, end_date, value=10.0)
+                )
             else:
                 # B has slightly different range (shifted by 1 day)
                 actual_start = start_date + timedelta(days=1)
-                return _make_series(actual_start, end_date, value=5.0)
+                return _to_fetch_result(
+                    _make_series(actual_start, end_date, value=5.0)
+                )
 
         core_data = MagicMock()
         core_data.fetch = AsyncMock(side_effect=fetch)
@@ -388,7 +399,9 @@ class TestResultSerialization:
         wm.dispatch = AsyncMock(side_effect=dispatch)
 
         core_data = MagicMock()
-        core_data.fetch = AsyncMock(return_value=_make_series(START, END))
+        core_data.fetch = AsyncMock(
+            return_value=_to_fetch_result(_make_series(START, END))
+        )
         core_data.is_core_data.return_value = True
 
         resolver = MagicMock()

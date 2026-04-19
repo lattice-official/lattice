@@ -21,3 +21,12 @@ class ConfigurationError(Exception):
 
 class InvalidSourceError(Exception):
     """Raised when an injection targets an unknown data source prefix."""
+
+
+class VintageNotSupportedError(Exception):
+    """Raised when an ``as_of`` query targets a provider without vintage support.
+
+    Also surfaced when a non-vintage provider would be needed as part of an
+    ``as_of``-scoped DAG execution — the engine rejects rather than silently
+    returning current-best data, which would defeat reproducibility.
+    """

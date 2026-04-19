@@ -21,7 +21,7 @@ import yaml
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _VALID_RESTART_POLICIES = frozenset({"always", "on_failure", "never"})
-_VALID_PROVIDER_TYPES = frozenset({"csv"})
+_VALID_PROVIDER_TYPES = frozenset({"csv", "builtin_vintage"})
 _VALID_ON_STALE = frozenset({"error", "warn_and_use_eod"})
 
 
