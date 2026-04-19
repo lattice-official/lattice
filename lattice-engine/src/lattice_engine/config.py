@@ -53,6 +53,10 @@ class CoreDataProviderConfig:
     type: str  # "csv", future: "bloomberg", etc.
     prefix: str  # namespace prefix (e.g. "market_data")
     params: dict[str, Any]  # provider-specific kwargs (e.g. data_dir)
+    calendar: str | None = None  # named business-day calendar (None = default)
+    frequency: str | None = None  # declared source frequency (None = D)
+    release_rule: str | None = None  # e.g. "15bd_after_period_end"
+    grace_period_bd: int | None = None  # staleness grace (bd), per-source default
 
 
 def load_calc_pack_configs(config_path: Path | str) -> list[CalcPackConfig]:
@@ -187,7 +191,46 @@ def _parse_provider_entry(
             (base_path / resolved_params["data_dir"]).resolve()
         )
 
-    return CoreDataProviderConfig(type=ptype, prefix=prefix, params=resolved_params)
+    calendar = raw.get("calendar")
+    if calendar is not None and not isinstance(calendar, str):
+        raise ValueError(
+            f"{config_path}: {prefix_label}.calendar must be a string"
+        )
+
+    frequency = raw.get("frequency")
+    if frequency is not None and frequency not in {"D", "W", "M", "Q", "A"}:
+        raise ValueError(
+            f"{config_path}: {prefix_label}.frequency must be one of "
+            f"D/W/M/Q/A, got {frequency!r}"
+        )
+
+    release_rule = raw.get("release_rule")
+    if release_rule is not None and not isinstance(release_rule, str):
+        raise ValueError(
+            f"{config_path}: {prefix_label}.release_rule must be a string"
+        )
+
+    grace_period_bd = raw.get("grace_period_bd")
+    if grace_period_bd is not None:
+        if (
+            not isinstance(grace_period_bd, int)
+            or isinstance(grace_period_bd, bool)
+            or grace_period_bd < 0
+        ):
+            raise ValueError(
+                f"{config_path}: {prefix_label}.grace_period_bd must be a "
+                f"non-negative integer, got {grace_period_bd!r}"
+            )
+
+    return CoreDataProviderConfig(
+        type=ptype,
+        prefix=prefix,
+        params=resolved_params,
+        calendar=calendar,
+        frequency=frequency,
+        release_rule=release_rule,
+        grace_period_bd=grace_period_bd,
+    )
 
 
 def _require_str(config_path: Path, mapping: dict[str, Any], key: str, prefix: str) -> str:

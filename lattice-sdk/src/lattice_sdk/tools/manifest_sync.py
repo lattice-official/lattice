@@ -100,6 +100,20 @@ def _read_manifest_calcs(path: Path) -> dict[str, dict[str, Any]]:
     return result
 
 
+def _normalize_lookback(raw: Any) -> dict[str, Any] | None:
+    """Normalize a manifest lookback to ``{n, unit}`` form.
+
+    Accepts a bare int (coerced to ``bd``) or a dict with ``n``/``unit``.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return {"n": raw, "unit": "bd"}
+    if isinstance(raw, dict) and "n" in raw:
+        return {"n": int(raw["n"]), "unit": raw.get("unit", "bd")}
+    return raw  # malformed — surfaces as a mismatch downstream
+
+
 def _normalize_manifest_entry(raw: dict[str, Any]) -> dict[str, Any]:
     """Convert a raw manifest entry to the same dict shape as CalcMetadata.to_dict()."""
     # Dependencies: convert to {arg_name: {source: ..., params: ...}}
@@ -109,7 +123,17 @@ def _normalize_manifest_entry(raw: dict[str, Any]) -> dict[str, Any]:
             continue
         source = dep_raw.get("source")
         params = dep_raw.get("params", {})
-        deps[arg_name] = {"source": source, "params": params if isinstance(params, dict) else {}}
+        entry: dict[str, Any] = {
+            "source": source,
+            "params": params if isinstance(params, dict) else {},
+        }
+        if "frequency" in dep_raw:
+            entry["frequency"] = dep_raw["frequency"]
+        if "align" in dep_raw:
+            entry["align"] = dep_raw["align"]
+        if "as_of" in dep_raw:
+            entry["as_of"] = dep_raw["as_of"]
+        deps[arg_name] = entry
 
     # Parameters: convert to {param_name: {type: ..., required: ...}}
     params: dict[str, Any] = {}
@@ -123,11 +147,12 @@ def _normalize_manifest_entry(raw: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "name": raw["name"],
-        "lookback": raw.get("lookback"),
+        "lookback": _normalize_lookback(raw.get("lookback")),
         "lookback_param": raw.get("lookback_param"),
         "description": raw.get("description", ""),
         "dependencies": deps,
         "parameters": params,
+        "frequency": raw.get("frequency", "D"),
     }
 
 
@@ -153,6 +178,12 @@ def _compare_entry(
         errors.append(
             f"'{name}': lookback_param mismatch — "
             f"code={code.get('lookback_param')!r}, manifest={manifest.get('lookback_param')!r}"
+        )
+
+    if code.get("frequency", "D") != manifest.get("frequency", "D"):
+        errors.append(
+            f"'{name}': frequency mismatch — "
+            f"code={code.get('frequency')!r}, manifest={manifest.get('frequency')!r}"
         )
 
     _compare_parameters(name, code.get("parameters", {}), manifest.get("parameters", {}), errors)
@@ -220,6 +251,18 @@ def _compare_dependencies(
             errors.append(
                 f"'{name}': dependency '{d}' params mismatch — "
                 f"code={code_dep.get('params')!r}, manifest={manifest_dep.get('params')!r}"
+            )
+
+        if code_dep.get("frequency") != manifest_dep.get("frequency"):
+            errors.append(
+                f"'{name}': dependency '{d}' frequency mismatch — "
+                f"code={code_dep.get('frequency')!r}, manifest={manifest_dep.get('frequency')!r}"
+            )
+
+        if code_dep.get("align") != manifest_dep.get("align"):
+            errors.append(
+                f"'{name}': dependency '{d}' align mismatch — "
+                f"code={code_dep.get('align')!r}, manifest={manifest_dep.get('align')!r}"
             )
 
 

@@ -81,11 +81,13 @@ class TestQuerying:
         assert registry.get("nonexistent") is None
 
     def test_get_returns_correct_entry(self, registry: FunctionRegistry) -> None:
+        from lattice_sdk.descriptors import Lookback
+
         registry.load_calc_pack(FIXTURES / "valid_manifest.yaml", "test-pack")
 
         entry = registry.get("realized_vol")
         assert entry is not None
-        assert entry.lookback == 252
+        assert entry.lookback == Lookback(252, "bd")
         assert entry.calc_pack == "test-pack"
 
     def test_list_all_empty(self, registry: FunctionRegistry) -> None:

@@ -13,8 +13,12 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import date
+from typing import TYPE_CHECKING
 
 import pandas as pd
+
+if TYPE_CHECKING:
+    from lattice_engine.releases.service import ReleaseSlot
 
 
 @dataclass
@@ -102,3 +106,22 @@ class CoreDataProvider(ABC):
         ``knowledge_date`` (Snowflake, BuiltinVintageProvider) override this.
         """
         return False
+
+    async def release_schedule(
+        self,
+        identifier: str,
+        start_date: date,
+        end_date: date,
+    ) -> list["ReleaseSlot"] | None:
+        """Return expected release slots for *identifier* in ``[start_date, end_date]``.
+
+        Providers with first-party knowledge of publication timing
+        (internal release tracker, vendor API that exposes a calendar)
+        implement this method.  Providers that don't know their release
+        schedule return ``None`` — the engine then falls back to the
+        config-derived cadence in ``core_data.providers[].release_rule``.
+
+        Default returns ``None`` (no provider-side schedule).  The engine
+        treats this as "use the config cadence".
+        """
+        return None

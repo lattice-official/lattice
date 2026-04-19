@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from lattice_sdk.descriptors import Dep, Param
+from lattice_sdk.descriptors import Dep, Frequency, Lookback, Param
 
 
 @dataclass(frozen=True)
@@ -26,7 +26,8 @@ class DepMetadata:
 
     source: str | Param
     params: dict[str, Any]  # values can be literals or Param instances
-    align: str | Param | None = None  # "inner", "ffill", Param(), or None
+    frequency: Frequency | None = None  # None = inherit from source
+    align: str | Param | None = None  # alignment mode or Param() or None
     as_of: str | date | None = None  # "latest", date, or None (inherit)
 
     def to_dict(self) -> dict[str, Any]:
@@ -41,6 +42,8 @@ class DepMetadata:
             "source": source,
             "params": {k: _serialize_value(v) for k, v in self.params.items()},
         }
+        if self.frequency is not None:
+            result["frequency"] = self.frequency
         if self.align is not None:
             result["align"] = _serialize_value(self.align)
         if self.as_of is not None:
@@ -55,20 +58,22 @@ class CalcMetadata:
     """Complete metadata for a Lattice calculation."""
 
     name: str
-    lookback: int | None
+    lookback: Lookback | None
     lookback_param: str | None
     description: str
     dependencies: dict[str, DepMetadata]  # arg_name -> dep info
     parameters: dict[str, ParamSchema]  # param_name -> schema
+    frequency: Frequency = "D"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
-            "lookback": self.lookback,
+            "lookback": self.lookback.to_dict() if self.lookback is not None else None,
             "lookback_param": self.lookback_param,
             "description": self.description,
             "dependencies": {k: v.to_dict() for k, v in self.dependencies.items()},
             "parameters": {k: v.to_dict() for k, v in self.parameters.items()},
+            "frequency": self.frequency,
         }
 
 
@@ -90,6 +95,7 @@ def extract_metadata(fn: Any) -> CalcMetadata:
         dependencies[arg_name] = DepMetadata(
             source=dep.source,
             params=dict(dep.params),
+            frequency=dep.frequency,
             align=dep.align,
             as_of=dep.as_of,
         )
@@ -108,4 +114,5 @@ def extract_metadata(fn: Any) -> CalcMetadata:
         description=lattice["description"],
         dependencies=dependencies,
         parameters=parameters,
+        frequency=lattice.get("frequency", "D"),
     )

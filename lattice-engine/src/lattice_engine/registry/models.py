@@ -5,6 +5,10 @@ from ``calc_manifest.yaml`` files.  They deliberately do **not** import SDK
 descriptor classes (``Dep``, ``Param``) — the engine never imports calc pack
 code.  ``ParamRef`` is the engine's equivalent of the SDK's ``Param``
 descriptor, representing a ``{param: name}`` YAML reference.
+
+Value types — ``Frequency``, ``Lookback`` — are imported from ``lattice_sdk``
+because they are shared protocol types (no behaviour, no heavy deps) and
+duplicating them would invite drift.
 """
 
 from __future__ import annotations
@@ -12,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
+
+from lattice_sdk.descriptors import Frequency, Lookback
 
 
 @dataclass(frozen=True)
@@ -59,7 +65,8 @@ class DependencySpec:
 
     source: str | ParamRef
     params: dict[str, Any]  # values can be literals or ParamRef instances
-    align: str | ParamRef | None = None  # "inner", "ffill", ParamRef, or None
+    frequency: Frequency | None = None  # None = inherit from source
+    align: str | ParamRef | None = None  # align mode, ParamRef, or None
     as_of: str | date | None = None  # "latest", date instance, or None (inherit)
 
     def to_dict(self) -> dict[str, Any]:
@@ -72,6 +79,8 @@ class DependencySpec:
             "source": self.source.to_dict() if isinstance(self.source, ParamRef) else self.source,
             "params": {k: _serialize(v) for k, v in self.params.items()},
         }
+        if self.frequency is not None:
+            result["frequency"] = self.frequency
         if self.align is not None:
             result["align"] = _serialize(self.align)
         if self.as_of is not None:
@@ -87,19 +96,27 @@ class CalculationEntry:
 
     name: str
     description: str
-    lookback: int | None
+    lookback: Lookback | None
     lookback_param: str | None
     dependencies: dict[str, DependencySpec]
     parameters: dict[str, ParameterSpec]
     calc_pack: str  # owning calc pack name
+    frequency: Frequency = "D"
+
+    def __post_init__(self) -> None:
+        # Accept bare ints in test fixtures; manifest parser always hands
+        # in a Lookback, so this is purely for construction ergonomics.
+        if isinstance(self.lookback, int) and not isinstance(self.lookback, bool):
+            object.__setattr__(self, "lookback", Lookback(self.lookback, "bd"))
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "description": self.description,
-            "lookback": self.lookback,
+            "lookback": self.lookback.to_dict() if self.lookback is not None else None,
             "lookback_param": self.lookback_param,
             "dependencies": {k: v.to_dict() for k, v in self.dependencies.items()},
             "parameters": {k: v.to_dict() for k, v in self.parameters.items()},
             "calc_pack": self.calc_pack,
+            "frequency": self.frequency,
         }

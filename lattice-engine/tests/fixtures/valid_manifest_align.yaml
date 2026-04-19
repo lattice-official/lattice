@@ -29,7 +29,7 @@ calculations:
         align: inner
       macro:
         source: { param: macro }
-        align: ffill
+        align: asof
     parameters:
       rate:
         type: string

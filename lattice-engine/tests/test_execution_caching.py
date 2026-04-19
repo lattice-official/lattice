@@ -41,14 +41,14 @@ def _build_two_node_dag(
     lookback: int = 0,
 ) -> ResolvedDAG:
     """Build a minimal 2-node DAG: core_data -> calc."""
-    from lattice_engine.dag.lookback import estimate_calendar_days_for_lookback
+    import math
 
     calc_hash = compute_params_hash({"source": "market_data:x"})
     core_hash = compute_params_hash({})
     calc_id = f"my_calc:{calc_hash}"
     core_id = f"market_data:x:{core_hash}"
 
-    lb_days = estimate_calendar_days_for_lookback(lookback)
+    lb_days = 0 if lookback <= 0 else math.ceil(lookback * 1.6)
 
     calc_node = DAGNode(
         id=calc_id,

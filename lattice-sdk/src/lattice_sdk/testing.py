@@ -33,7 +33,7 @@ from typing import Any
 
 import pandas as pd  # type: ignore[import-untyped]
 
-from lattice_sdk.descriptors import Param
+from lattice_sdk.descriptors import Lookback, Param
 from lattice_sdk.metadata import DepMetadata, extract_metadata
 
 # ---------------------------------------------------------------------------
@@ -63,6 +63,28 @@ def _slice_series(
     if end is not None:
         return series.loc[:end]
     return series
+
+
+def _apply_lookback(
+    start: pd.Timestamp | None, lookback: Lookback | None
+) -> pd.Timestamp | None:
+    """Walk *start* backwards by *lookback*.
+
+    The local test runner treats every unit except ``months`` on a daily
+    calendar.  ``obs`` is interpreted as business days (accurate for daily
+    producers only — the full engine does unit-aware conversion).  Intended
+    for author iteration; serious mixed-frequency tests should run against
+    the engine.
+    """
+    if start is None or lookback is None or lookback.n == 0:
+        return start
+    if lookback.unit == "bd" or lookback.unit == "obs":
+        return start - pd.tseries.offsets.BDay(lookback.n)
+    if lookback.unit == "cal":
+        return start - pd.Timedelta(days=lookback.n)
+    if lookback.unit == "months":
+        return start - pd.DateOffset(months=lookback.n)
+    raise ValueError(f"unknown lookback unit: {lookback.unit!r}")
 
 
 # ---------------------------------------------------------------------------
@@ -122,17 +144,14 @@ class LocalTestRunner:
         meta = extract_metadata(fn)
 
         # 1. Resolve lookback.
-        lookback_days = self._resolve_lookback(meta.lookback, meta.lookback_param, params)
+        lookback = self._resolve_lookback(meta.lookback, meta.lookback_param, params)
 
         # 2. Parse dates.
         start_ts = pd.Timestamp(start_date) if start_date is not None else None
         end_ts = pd.Timestamp(end_date) if end_date is not None else None
 
         # 3. Expand start for lookback.
-        if start_ts is not None and lookback_days > 0:
-            expanded_start = start_ts - pd.tseries.offsets.BDay(lookback_days)
-        else:
-            expanded_start = start_ts
+        expanded_start = _apply_lookback(start_ts, lookback)
 
         # 4. Resolve dependencies (series inputs).
         series_inputs: dict[str, Any] = {}
@@ -154,10 +173,10 @@ class LocalTestRunner:
 
     @staticmethod
     def _resolve_lookback(
-        lookback: int | None,
+        lookback: Lookback | None,
         lookback_param: str | None,
         params: dict[str, Any],
-    ) -> int:
+    ) -> Lookback | None:
         if lookback is not None:
             return lookback
         if lookback_param is not None:
@@ -165,8 +184,10 @@ class LocalTestRunner:
                 raise ValueError(
                     f"lookback_param '{lookback_param}' not found in params"
                 )
-            return int(params[lookback_param])
-        return 0
+            raw = params[lookback_param]
+            coerced = Lookback.coerce(raw if isinstance(raw, (int, Lookback)) else int(raw))
+            return coerced
+        return None
 
     def _fetch_dep(
         self,

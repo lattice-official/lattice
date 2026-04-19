@@ -5,7 +5,7 @@ Fetches daily close prices for a set of tickers and writes them as CSV files
 that the Lattice CSV data provider can consume.
 
 Usage:
-    python scripts/generate_sample_data.py
+    uv run python scripts/download_market_data.py
 """
 
 from __future__ import annotations

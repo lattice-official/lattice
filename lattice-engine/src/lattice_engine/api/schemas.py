@@ -95,6 +95,9 @@ class SourceStatus(BaseModel):
     last_eod_date: str | None
     last_eod_value: float | None
     live: LiveStatus | None
+    next_expected_release: str | None = None
+    latest_actual_release: str | None = None
+    days_since_last_release: int | None = None
 
 
 class DataStatusResponse(BaseModel):

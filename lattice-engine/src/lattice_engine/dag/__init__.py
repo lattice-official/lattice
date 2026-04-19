@@ -7,7 +7,7 @@ from lattice_engine.dag.errors import (
     UnknownCalculationError,
 )
 from lattice_engine.dag.hashing import compute_params_hash
-from lattice_engine.dag.lookback import estimate_calendar_days_for_lookback, widen_range
+from lattice_engine.dag.lookback import expand_backwards, resolve_window, widen_range
 from lattice_engine.dag.models import DAGEdge, DAGNode, ResolvedDAG, dag_to_dict
 from lattice_engine.dag.resolver import DAGResolver
 
@@ -22,6 +22,7 @@ __all__ = [
     "UnknownCalculationError",
     "compute_params_hash",
     "dag_to_dict",
-    "estimate_calendar_days_for_lookback",
+    "expand_backwards",
+    "resolve_window",
     "widen_range",
 ]

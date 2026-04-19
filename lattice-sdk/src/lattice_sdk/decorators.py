@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 from typing import Any
 
-from lattice_sdk.descriptors import Dep, Param
+from lattice_sdk.descriptors import Dep, Frequency, Lookback, Param
 
 _TYPE_MAP: dict[type, str] = {
     int: "int",
@@ -13,6 +13,8 @@ _TYPE_MAP: dict[type, str] = {
     bool: "bool",
     str: "string",
 }
+
+_VALID_FREQUENCIES = frozenset({"D", "W", "M", "Q", "A"})
 
 
 def _python_type_to_schema_type(annotation: Any) -> str:
@@ -34,10 +36,11 @@ def _collect_params_from_dep(dep: Dep) -> list[Param]:
 def calculation(
     fn: Any = None,
     *,
-    lookback: int | None = None,
+    lookback: int | Lookback | None = None,
     lookback_param: str | None = None,
     name: str | None = None,
     description: str | None = None,
+    frequency: Frequency = "D",
 ) -> Any:
     """Register a function as a Lattice calculation.
 
@@ -45,15 +48,25 @@ def calculation(
     function and returns it unchanged.
 
     Args:
-        lookback: Static number of extra historical business days required.
-        lookback_param: Name of a request-time parameter that supplies the lookback.
+        lookback: Extra historical data required. Accepts a bare ``int``
+            (interpreted as business days) or a ``Lookback(n, unit)`` where
+            ``unit`` is one of ``"bd"``, ``"obs"``, ``"cal"``, ``"months"``.
+        lookback_param: Name of a request-time parameter that supplies the
+            lookback.  Value may be an ``int`` (coerced to ``bd``) or a
+            ``Lookback`` instance at request time.
         name: Override the calculation name (defaults to the function name).
         description: Override the description (defaults to the docstring).
+        frequency: Output series frequency.  Defaults to ``"D"`` (daily).
     """
     if lookback is not None and lookback_param is not None:
         raise ValueError("lookback and lookback_param are mutually exclusive")
-    if lookback is not None and lookback < 0:
-        raise ValueError("lookback must be non-negative")
+    if frequency not in _VALID_FREQUENCIES:
+        raise ValueError(
+            f"@calculation frequency must be one of {sorted(_VALID_FREQUENCIES)}, "
+            f"got {frequency!r}"
+        )
+
+    coerced_lookback = Lookback.coerce(lookback)
 
     def _apply(fn: Any) -> Any:
         calc_name = name if name is not None else fn.__name__
@@ -102,11 +115,12 @@ def calculation(
 
         fn.__lattice__ = {
             "name": calc_name,
-            "lookback": lookback,
+            "lookback": coerced_lookback,
             "lookback_param": lookback_param,
             "description": calc_desc,
             "dependencies": dependencies,
             "parameters": parameters,
+            "frequency": frequency,
         }
         return fn
 

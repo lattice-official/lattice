@@ -13,11 +13,17 @@ import pandas as pd
 import pytest
 import pytest_asyncio
 
+import math
+
 from lattice_engine.cache.store import CacheStatus, CacheStore
 from lattice_engine.core.provider import FetchResult
 from lattice_engine.dag.hashing import compute_params_hash
-from lattice_engine.dag.lookback import estimate_calendar_days_for_lookback
 from lattice_engine.dag.models import DAGEdge, DAGNode, ResolvedDAG
+
+
+def _legacy_cal_days(n: int) -> int:
+    """Legacy bd→calendar-day heuristic used by stale test fixtures."""
+    return 0 if n <= 0 else math.ceil(n * 1.6)
 from lattice_engine.execution.engine import ExecutionEngine
 from lattice_engine.execution.models import ExecutionResult
 from lattice_engine.workers.models import ComputeResult
@@ -56,8 +62,8 @@ def _build_three_node_dag(
     inter_id = f"intermediate:{inter_hash}"
     root_id = f"root_calc:{root_hash}"
 
-    lb_inter = estimate_calendar_days_for_lookback(20)
-    lb_root = estimate_calendar_days_for_lookback(60)
+    lb_inter = _legacy_cal_days(20)
+    lb_root = _legacy_cal_days(60)
 
     root_node = DAGNode(
         id=root_id, calc_name="root_calc",

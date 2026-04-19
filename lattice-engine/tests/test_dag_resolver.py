@@ -7,6 +7,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from lattice_sdk.descriptors import Lookback
+
 from lattice_engine.dag.errors import (
     MissingParameterError,
     UnknownCalculationError,
@@ -138,7 +140,7 @@ class TestSimpleDAG:
         root = dag.nodes[dag.root_node_id]
         assert root.calc_name == "rolling_mean"
         assert root.is_core_data is False
-        assert root.lookback == 20
+        assert root.lookback == Lookback(20, "bd")
         assert root.calc_pack == "lattice-transforms"
 
         # Leaf is the core data node
@@ -146,7 +148,7 @@ class TestSimpleDAG:
         leaf = dag.nodes[leaf_id]
         assert leaf.calc_name == "market_data:swap_10y"
         assert leaf.is_core_data is True
-        assert leaf.lookback == 0
+        assert leaf.lookback == Lookback(0, "bd")
 
     def test_execution_order_leaf_first(self) -> None:
         resolver = DAGResolver(
@@ -314,9 +316,9 @@ class TestLookbackPropagation:
         root = dag.nodes[dag.root_node_id]
         assert root.output_range == (START, END)
         assert root.input_range is not None
-        # lookback=10, cal days = ceil(10*1.6) = 16
-        expected_start = START - timedelta(days=16)
-        assert root.input_range == (expected_start, END)
+        # 10 business days back from 2025-01-01 (Wed) on a Mon-Fri calendar
+        # = 2024-12-18 (Wed).
+        assert root.input_range == (date(2024, 12, 18), END)
 
         # Core data leaf output should cover root's input
         leaf_id = dag.execution_order[0]
@@ -336,10 +338,9 @@ class TestLookbackPropagation:
             END,
         )
         root = dag.nodes[dag.root_node_id]
-        assert root.lookback == 20
-        # cal days = ceil(20*1.6) = 32
-        expected_start = START - timedelta(days=32)
-        assert root.input_range == (expected_start, END)
+        assert root.lookback == Lookback(20, "bd")
+        # 20 bd back from 2025-01-01 (Wed) = 2024-12-04 (Wed).
+        assert root.input_range == (date(2024, 12, 4), END)
 
     def test_lookback_stacking(self) -> None:
         """zscore(rolling_mean(...)) — lookbacks stack."""
@@ -363,7 +364,7 @@ class TestLookbackPropagation:
         )
 
         zscore_node = dag.nodes[dag.root_node_id]
-        assert zscore_node.lookback == 60
+        assert zscore_node.lookback == Lookback(60, "bd")
 
         rm_id = next(
             nid
@@ -371,7 +372,7 @@ class TestLookbackPropagation:
             if n.calc_name == "rolling_mean"
         )
         rm_node = dag.nodes[rm_id]
-        assert rm_node.lookback == 20
+        assert rm_node.lookback == Lookback(20, "bd")
 
         # rolling_mean's output must cover zscore's input
         assert rm_node.output_range is not None
@@ -485,7 +486,7 @@ class TestCoreDataLeaf:
         leaf = next(n for n in dag.nodes.values() if n.is_core_data)
         assert leaf.calc_name == "market_data:swap_10y"
         assert leaf.calc_pack == "__core__"
-        assert leaf.lookback == 0
+        assert leaf.lookback == Lookback(0, "bd")
         assert leaf.resolved_params == {}
 
     def test_core_data_as_root(self) -> None:

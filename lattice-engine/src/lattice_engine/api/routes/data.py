@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from lattice_engine.api.dependencies import get_injection_service
+from lattice_engine.api.dependencies import (
+    get_injection_service,
+    get_release_service,
+)
 from lattice_engine.api.schemas import (
     DataStatusResponse,
     InjectBatchRequest,
@@ -14,6 +19,7 @@ from lattice_engine.api.schemas import (
 )
 from lattice_engine.core.errors import InvalidSourceError
 from lattice_engine.core.injection import BatchValidationError, DataInjectionService, InjectionPoint
+from lattice_engine.releases.service import ReleaseCalendarService, ReleaseStatus
 
 router = APIRouter(tags=["data"])
 
@@ -74,5 +80,43 @@ async def inject_batch(
 async def data_status(
     source: str | None = Query(None, description="Filter by source name"),
     service: DataInjectionService = Depends(get_injection_service),
+    release_service: ReleaseCalendarService | None = Depends(get_release_service),
 ) -> DataStatusResponse:
-    return await service.get_status(source)
+    """Return per-source status enriched with release-calendar context.
+
+    When a release calendar service is wired, each source carries
+    ``next_expected_release`` (earliest future slot),
+    ``latest_actual_release`` (most recent actual publish), and
+    ``days_since_last_release``.  Deployments without the release service
+    return the pre-Step-18 shape.
+    """
+    status = await service.get_status(source)
+    if release_service is None:
+        return status
+
+    now = datetime.now(timezone.utc)
+    await release_service.evaluate(source=source, now=now)
+
+    for src_status in status.sources:
+        slots = await release_service.list_slots(
+            source=src_status.source, now=now,
+        )
+        actuals = [
+            row for row, _ in slots if row.actual_release_ts is not None
+        ]
+        upcoming = [
+            row
+            for row, st in slots
+            if st is ReleaseStatus.NOT_YET_DUE
+        ]
+        if upcoming:
+            src_status.next_expected_release = (
+                upcoming[0].expected_release_ts.isoformat()
+            )
+        if actuals:
+            latest = max(actuals, key=lambda r: r.actual_release_ts)
+            src_status.latest_actual_release = latest.actual_release_ts.isoformat()
+            src_status.days_since_last_release = (
+                now - latest.actual_release_ts
+            ).days
+    return status

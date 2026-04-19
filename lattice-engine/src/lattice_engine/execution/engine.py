@@ -11,6 +11,7 @@ import pandas as pd
 from lattice_engine.cache.revision_log import RevisionLog
 from lattice_engine.cache.store import CacheStore
 from lattice_engine.cache.watermark import WatermarkStore
+from lattice_engine.calendars import CalendarRegistry
 from lattice_engine.core.errors import VintageNotSupportedError
 from lattice_engine.core.registry import CoreDataRegistry
 from lattice_engine.dag.resolver import DAGResolver
@@ -42,6 +43,7 @@ class ExecutionEngine:
         live_ctx: LiveExecutionContext | None = None,
         watermark_store: WatermarkStore | None = None,
         revision_log: RevisionLog | None = None,
+        calendars: CalendarRegistry | None = None,
     ) -> None:
         self._dag_resolver = dag_resolver
         self._core_data = core_data
@@ -49,6 +51,7 @@ class ExecutionEngine:
         self._strategies: dict[str, ExecutionStrategy] = {
             "eod": EodStrategy(
                 cache, worker_manager, core_data, watermark_store, revision_log,
+                calendars=calendars,
             ),
         }
         if live_ctx is not None:
@@ -57,6 +60,7 @@ class ExecutionEngine:
             self._strategies["live"] = LiveStrategy(
                 cache, worker_manager, core_data, live_ctx,
                 watermark_store, revision_log,
+                calendars=calendars,
             )
 
     async def execute(

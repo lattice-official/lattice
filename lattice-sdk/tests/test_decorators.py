@@ -89,17 +89,29 @@ class TestDescription:
 
 
 class TestLookback:
-    def test_static_lookback(self) -> None:
+    def test_static_lookback_int_coerced_to_bd(self) -> None:
+        from lattice_sdk.descriptors import Lookback
+
         @calculation(lookback=20)
         def my_calc() -> None: ...
 
-        assert my_calc.__lattice__["lookback"] == 20
+        assert my_calc.__lattice__["lookback"] == Lookback(20, "bd")
+
+    def test_static_lookback_explicit_lookback_object(self) -> None:
+        from lattice_sdk.descriptors import Lookback
+
+        @calculation(lookback=Lookback(12, "obs"))
+        def my_calc() -> None: ...
+
+        assert my_calc.__lattice__["lookback"] == Lookback(12, "obs")
 
     def test_lookback_zero_is_valid(self) -> None:
+        from lattice_sdk.descriptors import Lookback
+
         @calculation(lookback=0)
         def my_calc() -> None: ...
 
-        assert my_calc.__lattice__["lookback"] == 0
+        assert my_calc.__lattice__["lookback"] == Lookback(0, "bd")
 
     def test_lookback_none_by_default(self) -> None:
         @calculation

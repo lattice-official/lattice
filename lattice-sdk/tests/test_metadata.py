@@ -76,9 +76,11 @@ class TestDepMetadata:
 
 class TestCalcMetadata:
     def test_to_dict_full(self) -> None:
+        from lattice_sdk.descriptors import Lookback
+
         cm = CalcMetadata(
             name="realized_vol",
-            lookback=20,
+            lookback=Lookback(20, "bd"),
             lookback_param=None,
             description="Realized volatility",
             dependencies={
@@ -88,11 +90,12 @@ class TestCalcMetadata:
         )
         d = cm.to_dict()
         assert d["name"] == "realized_vol"
-        assert d["lookback"] == 20
+        assert d["lookback"] == {"n": 20, "unit": "bd"}
         assert d["lookback_param"] is None
         assert d["description"] == "Realized volatility"
         assert d["dependencies"]["rates"] == {"source": "market_data:rates", "params": {}}
         assert d["parameters"] == {}
+        assert d["frequency"] == "D"
 
     def test_frozen(self) -> None:
         cm = CalcMetadata(
@@ -114,14 +117,17 @@ class TestCalcMetadata:
 
 class TestExtractMetadata:
     def test_basic(self) -> None:
+        from lattice_sdk.descriptors import Lookback
+
         @calculation(lookback=20)
         def realized_vol(rates: object = Dep("market_data:rates")) -> None: ...
 
         meta = extract_metadata(realized_vol)
         assert isinstance(meta, CalcMetadata)
         assert meta.name == "realized_vol"
-        assert meta.lookback == 20
+        assert meta.lookback == Lookback(20, "bd")
         assert meta.lookback_param is None
+        assert meta.frequency == "D"
 
     def test_undecorated_raises(self) -> None:
         def plain_func() -> None: ...
@@ -178,13 +184,14 @@ class TestExtractMetadata:
         d = extract_metadata(realized_vol).to_dict()
         assert d == {
             "name": "realized_vol",
-            "lookback": 20,
+            "lookback": {"n": 20, "unit": "bd"},
             "lookback_param": None,
             "description": "Vol calc",
             "dependencies": {
                 "rates": {"source": "market_data:rates", "params": {}},
             },
             "parameters": {},
+            "frequency": "D",
         }
 
     def test_to_dict_param_serialization(self) -> None:
@@ -200,12 +207,12 @@ class TestExtractMetadata:
         @calculation
         def spread(
             a: object = Dep("market_data:a", align="inner"),
-            b: object = Dep("market_data:b", align="ffill"),
+            b: object = Dep("market_data:b", align="asof"),
         ) -> None: ...
 
         meta = extract_metadata(spread)
         assert meta.dependencies["a"].align == "inner"
-        assert meta.dependencies["b"].align == "ffill"
+        assert meta.dependencies["b"].align == "asof"
 
     def test_align_param_extracted(self) -> None:
         @calculation

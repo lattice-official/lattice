@@ -17,8 +17,9 @@ import pandas as pd
 from lattice_engine.cache.revision_log import RevisionLog
 from lattice_engine.cache.store import CacheStatus, CacheStore
 from lattice_engine.cache.watermark import WatermarkStore
+from lattice_engine.calendars import CalendarRegistry, DEFAULT_CALENDAR
 from lattice_engine.core.registry import CoreDataRegistry
-from lattice_engine.dag.lookback import estimate_calendar_days_for_lookback
+from lattice_engine.dag.lookback import expand_backwards
 from lattice_engine.dag.models import DAGNode, ResolvedDAG
 from lattice_engine.execution.alignment import apply_alignment
 from lattice_engine.execution.errors import (
@@ -50,12 +51,32 @@ class ExecutionStrategy(ABC):
         core_data: CoreDataRegistry,
         watermark_store: WatermarkStore | None = None,
         revision_log: RevisionLog | None = None,
+        calendars: CalendarRegistry | None = None,
     ) -> None:
         self._cache = cache
         self._workers = workers
         self._core_data = core_data
         self._watermarks = watermark_store
         self._revision_log = revision_log
+        self._calendars = calendars
+
+    def _calendar_for(self, node: DAGNode) -> Any:
+        """Return the calendar to use when walking dates for *node*."""
+        if self._calendars is not None:
+            return self._calendars.get(DEFAULT_CALENDAR)
+        from datetime import date as _date
+        from lattice_engine.calendars import BusinessDayCalendar
+        if node.output_range is not None:
+            start_year = node.output_range[0].year - 10
+            end_year = node.output_range[1].year + 10
+        else:
+            start_year, end_year = 1990, 2060
+        return BusinessDayCalendar.from_holidays(
+            name="__synthetic__",
+            holidays=set(),
+            start=_date(start_year, 1, 1),
+            end=_date(end_year, 12, 31),
+        )
 
     # ------------------------------------------------------------------
     # Abstract interface — one method per node kind
@@ -107,9 +128,13 @@ class ExecutionStrategy(ABC):
             params={},
             calc_pack="__core__",
             as_of=as_of,
+            frequency=node.frequency,
         )
 
-        gap = await self._cache.detect_gaps(series_id, fetch_start, fetch_end)
+        gap = await self._cache.detect_gaps(
+            series_id, fetch_start, fetch_end,
+            calendar=self._calendar_for(node),
+        )
 
         computed_points = 0
         if gap.status != CacheStatus.FULL_HIT:
@@ -201,12 +226,14 @@ class ExecutionStrategy(ABC):
 
         gap_start = min(stale_dates)
         gap_end = max(stale_dates)
-        lookback_days = estimate_calendar_days_for_lookback(node.lookback)
+        calendar = self._calendar_for(node)
+        prefix_start = expand_backwards(
+            gap_start, node.lookback, node.frequency, calendar,
+        )
 
         # Recompute the stale range + lookback prefix for inputs.
         result = await self._dispatch_to_worker(
-            node, dag, node_outputs, gap_start - timedelta(days=lookback_days),
-            gap_end,
+            node, dag, node_outputs, prefix_start, gap_end,
         )
 
         # Trim to stale date set (upsert only what we actually refreshed).
@@ -262,7 +289,11 @@ class ExecutionStrategy(ABC):
         ]
         min_d = min(output_dates)
         max_d = max(output_dates)
-        lookback_cal_days = estimate_calendar_days_for_lookback(node.lookback)
+        calendar = self._calendar_for(node)
+        prefix_start = expand_backwards(
+            min_d, node.lookback, node.frequency, calendar,
+        )
+        lookback_cal_days = (min_d - prefix_start).days
 
         source_kds: dict[str, dict[date, date]] = {}
         for source in upstream_sources:
@@ -273,7 +304,7 @@ class ExecutionStrategy(ABC):
                 continue
             vintages = await self._cache.read_vintages(
                 series_id,
-                min_d - timedelta(days=lookback_cal_days),
+                prefix_start,
                 max_d,
             )
             source_kds[source] = {
@@ -297,7 +328,6 @@ class ExecutionStrategy(ABC):
         series_id: int,
         output_start: date,
         output_end: date,
-        lookback_days: int,
         as_of: date | None = None,
     ) -> tuple[pd.Series, CacheStatus, int, int, list[date]]:
         """Gap-detect, compute, and cache for ``[output_start, output_end]``.
@@ -320,7 +350,8 @@ class ExecutionStrategy(ABC):
         )
 
         gap = await self._cache.detect_gaps(
-            series_id, output_start, output_end
+            series_id, output_start, output_end,
+            calendar=self._calendar_for(node),
         )
 
         if gap.status == CacheStatus.FULL_HIT:
@@ -336,14 +367,12 @@ class ExecutionStrategy(ABC):
 
         if gap.status == CacheStatus.FULL_MISS:
             # Compute range: expand output_start by lookback, clamp to input_range
-            lookback_cal_days = estimate_calendar_days_for_lookback(
-                node.lookback
-            )
             assert node.input_range is not None
-            compute_start = max(
-                output_start - timedelta(days=lookback_cal_days),
-                node.input_range[0],
+            calendar = self._calendar_for(node)
+            expanded = expand_backwards(
+                output_start, node.lookback, node.frequency, calendar,
             )
+            compute_start = max(expanded, node.input_range[0])
 
             result = await self._dispatch_to_worker(
                 node, dag, node_outputs, compute_start, output_end
@@ -366,7 +395,7 @@ class ExecutionStrategy(ABC):
             if gap.gap_before:
                 pts, dates = await self._compute_gap(
                     node, dag, node_outputs, series_id,
-                    gap.gap_before[0], gap.gap_before[1], lookback_days,
+                    gap.gap_before[0], gap.gap_before[1],
                     as_of=as_of,
                 )
                 computed_points += pts
@@ -378,7 +407,7 @@ class ExecutionStrategy(ABC):
                 after_end = min(gap.gap_after[1], output_end)
                 pts, dates = await self._compute_gap(
                     node, dag, node_outputs, series_id,
-                    gap.gap_after[0], after_end, lookback_days,
+                    gap.gap_after[0], after_end,
                     as_of=as_of,
                 )
                 computed_points += pts
@@ -448,14 +477,13 @@ class ExecutionStrategy(ABC):
             params=node.resolved_params,
             calc_pack=node.calc_pack,
             as_of=as_of,
+            frequency=node.frequency,
         )
-
-        lookback_days = estimate_calendar_days_for_lookback(node.lookback)
 
         output, status, dispatches, computed_points, computed_dates = (
             await self._process_historical_calc_range(
                 node, dag, node_outputs, series_id,
-                node.output_range[0], node.output_range[1], lookback_days,
+                node.output_range[0], node.output_range[1],
                 as_of=as_of,
             )
         )
@@ -487,7 +515,6 @@ class ExecutionStrategy(ABC):
         series_id: int,
         gap_start: date,
         gap_end: date,
-        lookback_days: int,
         as_of: date | None = None,
     ) -> tuple[int, list[date]]:
         """Compute one gap + lookback, cache only the gap portion.
@@ -498,10 +525,11 @@ class ExecutionStrategy(ABC):
         Returns ``(points_cached, computed_dates)``.
         """
         assert node.input_range is not None
-        compute_start = max(
-            gap_start - timedelta(days=lookback_days),
-            node.input_range[0],
+        calendar = self._calendar_for(node)
+        expanded = expand_backwards(
+            gap_start, node.lookback, node.frequency, calendar,
         )
+        compute_start = max(expanded, node.input_range[0])
 
         result = await self._dispatch_to_worker(
             node, dag, node_outputs, compute_start, gap_end

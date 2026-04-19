@@ -11,6 +11,9 @@ import pandas as pd
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from lattice_engine.calendars import BusinessDayCalendar, expected_periods
+from lattice_sdk.descriptors import Frequency
+
 
 class CacheStatus(Enum):
     """Result of range-based gap detection."""
@@ -18,6 +21,27 @@ class CacheStatus(Enum):
     FULL_HIT = "full_hit"  # [start, end] ⊆ [cached_from, cached_to]
     PARTIAL = "partial"  # request extends beyond cached range
     FULL_MISS = "full_miss"  # no data cached for this series
+
+
+class FrequencyMismatchError(Exception):
+    """Raised when a caller tries to re-key a ``calc_series`` row to a new frequency.
+
+    Frequency is immutable once set on a ``series_id``.  Authors who need
+    to change a calc's output frequency must publish under a new
+    ``calc_name`` (and delete the old series row if the old history is
+    no longer wanted).
+    """
+
+    def __init__(self, calc_name: str, existing: str, requested: str) -> None:
+        self.calc_name = calc_name
+        self.existing = existing
+        self.requested = requested
+        super().__init__(
+            f"calc_series '{calc_name}' already exists with frequency "
+            f"'{existing}', cannot re-key to '{requested}'. Frequency is "
+            f"immutable — publish under a new calc_name or delete the "
+            f"existing series first."
+        )
 
 
 @dataclass
@@ -37,10 +61,17 @@ class GapResult:
 
 
 _UPSERT_SERIES_SQL = text("""
-    INSERT INTO calc_series (calc_name, params_hash, params_json, calc_pack, as_of)
-    VALUES (:calc_name, :params_hash, :params_json, :calc_pack, :as_of)
+    INSERT INTO calc_series (calc_name, params_hash, params_json, calc_pack, as_of, frequency)
+    VALUES (:calc_name, :params_hash, :params_json, :calc_pack, :as_of, :frequency)
     ON CONFLICT DO NOTHING
     RETURNING id
+""")
+
+_SELECT_SERIES_WITH_FREQ_SQL = text("""
+    SELECT id, frequency FROM calc_series
+    WHERE calc_name = :calc_name
+      AND params_hash = :params_hash
+      AND as_of IS NOT DISTINCT FROM :as_of
 """)
 
 _SELECT_SERIES_SQL = text("""
@@ -51,7 +82,7 @@ _SELECT_SERIES_SQL = text("""
 """)
 
 _SELECT_RANGE_SQL = text("""
-    SELECT cached_from, cached_to FROM calc_series WHERE id = :series_id
+    SELECT cached_from, cached_to, frequency FROM calc_series WHERE id = :series_id
 """)
 
 _SELECT_DATA_SQL = text("""
@@ -212,6 +243,7 @@ class CacheStore:
         params: dict[str, Any],
         calc_pack: str,
         as_of: datetime.date | None = None,
+        frequency: str = "D",
     ) -> int:
         """Get or create a ``calc_series`` row.  Returns ``series_id``.
 
@@ -220,6 +252,9 @@ class CacheStore:
 
         ``as_of = None`` → latest-tracking series (subject to refresh).
         ``as_of = <date>`` → point-in-time snapshot (immutable).
+
+        On re-key, the caller's ``frequency`` must match the row's existing
+        frequency; :class:`FrequencyMismatchError` is raised otherwise.
         """
         import json
 
@@ -235,22 +270,30 @@ class CacheStore:
                         "params_json": params_json,
                         "calc_pack": calc_pack,
                         "as_of": as_of,
+                        "frequency": frequency,
                     },
                 )
                 row = result.fetchone()
                 if row is not None:
                     return row[0]
 
-                # Conflict — row already exists
+                # Conflict — row already exists.  Fetch it and verify frequency.
                 result = await session.execute(
-                    _SELECT_SERIES_SQL,
+                    _SELECT_SERIES_WITH_FREQ_SQL,
                     {
                         "calc_name": calc_name,
                         "params_hash": params_hash,
                         "as_of": as_of,
                     },
                 )
-                return result.scalar_one()
+                existing_id, existing_freq = result.one()
+                if existing_freq != frequency:
+                    raise FrequencyMismatchError(
+                        calc_name=calc_name,
+                        existing=existing_freq,
+                        requested=frequency,
+                    )
+                return existing_id
 
     async def get_series_id(
         self,
@@ -281,11 +324,16 @@ class CacheStore:
         series_id: int,
         start: datetime.date,
         end: datetime.date,
+        *,
+        calendar: BusinessDayCalendar | None = None,
     ) -> GapResult:
         """Directional range-based gap detection.
 
-        Compares ``[start, end]`` against the series' ``[cached_from, cached_to]``.
-        No external calendar is consulted.
+        When the series' frequency is non-daily and a *calendar* is
+        supplied, the request bounds are first snapped to the series'
+        period anchors (month-ends for ``M``, etc.) before comparison.
+        A daily series or a missing calendar falls back to raw
+        ``[start, end]`` bounds — identical to pre-Step-18 behaviour.
         """
         async with self._session_factory() as session:
             result = await session.execute(
@@ -302,7 +350,12 @@ class CacheStore:
                 gap_after=None,
             )
 
-        cached_from, cached_to = row[0], row[1]
+        cached_from, cached_to, frequency = row[0], row[1], row[2]
+
+        # Snap the request window to period anchors for non-daily series.
+        probe_start, probe_end = self._probe_bounds(
+            start, end, frequency, calendar,
+        )
 
         if cached_from is None:
             return GapResult(
@@ -313,7 +366,7 @@ class CacheStore:
                 gap_after=None,
             )
 
-        if start >= cached_from and end <= cached_to:
+        if probe_start >= cached_from and probe_end <= cached_to:
             return GapResult(
                 status=CacheStatus.FULL_HIT,
                 cached_from=cached_from,
@@ -326,10 +379,10 @@ class CacheStore:
         gap_after = None
         one_day = datetime.timedelta(days=1)
 
-        if start < cached_from:
-            gap_before = (start, cached_from - one_day)
-        if end > cached_to:
-            gap_after = (cached_to + one_day, end)
+        if probe_start < cached_from:
+            gap_before = (probe_start, cached_from - one_day)
+        if probe_end > cached_to:
+            gap_after = (cached_to + one_day, probe_end)
 
         return GapResult(
             status=CacheStatus.PARTIAL,
@@ -338,6 +391,32 @@ class CacheStore:
             gap_before=gap_before,
             gap_after=gap_after,
         )
+
+    @staticmethod
+    def _probe_bounds(
+        start: datetime.date,
+        end: datetime.date,
+        frequency: str,
+        calendar: BusinessDayCalendar | None,
+    ) -> tuple[datetime.date, datetime.date]:
+        """Snap ``[start, end]`` to the first/last period anchor for *frequency*.
+
+        Daily series (or requests with no calendar) pass through unchanged.
+        For non-daily series the probe range tightens to the anchors that
+        fall inside the requested window — so a request that spans a
+        whole month against an ``M`` series is treated as a single
+        (month-end, month-end) point rather than a calendar-day range.
+        """
+        if frequency == "D" or calendar is None:
+            return start, end
+        try:
+            freq_typed: Frequency = frequency  # type: ignore[assignment]
+            anchors = expected_periods(freq_typed, start, end, calendar)
+        except (ValueError, KeyError):
+            return start, end
+        if not anchors:
+            return start, end
+        return anchors[0], anchors[-1]
 
     async def read(
         self,

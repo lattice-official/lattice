@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from lattice_sdk.descriptors import Lookback
 
 from lattice_engine.registry.models import (
     CalcPackInfo,
@@ -25,7 +26,9 @@ from lattice_engine.registry.models import (
 
 _CALC_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _VALID_PARAM_TYPES = frozenset({"string", "int", "float", "bool"})
-_VALID_ALIGN_MODES = frozenset({"inner", "ffill"})
+_VALID_ALIGN_MODES = frozenset({"inner", "asof", "upsample:ffill", "downsample:last"})
+_VALID_FREQUENCIES = frozenset({"D", "W", "M", "Q", "A"})
+_VALID_LOOKBACK_UNITS = frozenset({"bd", "obs", "cal", "months"})
 
 
 class ManifestError(Exception):
@@ -155,26 +158,30 @@ def _parse_single_calculation(
         )
 
     # --- lookback / lookback_param ---
-    lookback = raw.get("lookback")
+    raw_lookback = raw.get("lookback")
     lookback_param = raw.get("lookback_param")
 
-    if lookback is not None and lookback_param is not None:
+    if raw_lookback is not None and lookback_param is not None:
         raise ManifestError(
             path,
             f"{prefix} ('{name}'): 'lookback' and 'lookback_param' are mutually exclusive",
         )
 
-    if lookback is not None:
-        if not isinstance(lookback, int) or isinstance(lookback, bool) or lookback < 0:
-            raise ManifestError(
-                path,
-                f"{prefix} ('{name}'): 'lookback' must be a non-negative integer, got {lookback!r}",
-            )
+    lookback = _parse_lookback(path, raw_lookback, prefix, name)
 
     if lookback_param is not None and not isinstance(lookback_param, str):
         raise ManifestError(
             path,
             f"{prefix} ('{name}'): 'lookback_param' must be a string",
+        )
+
+    # --- frequency ---
+    freq_raw = raw.get("frequency", "D")
+    if not isinstance(freq_raw, str) or freq_raw not in _VALID_FREQUENCIES:
+        raise ManifestError(
+            path,
+            f"{prefix} ('{name}'): 'frequency' must be one of "
+            f"{sorted(_VALID_FREQUENCIES)}, got {freq_raw!r}",
         )
 
     # --- parameters ---
@@ -199,6 +206,57 @@ def _parse_single_calculation(
         dependencies=dependencies,
         parameters=parameters,
         calc_pack=calc_pack_name,
+        frequency=freq_raw,
+    )
+
+
+def _parse_lookback(
+    path: Path, raw: Any, prefix: str, name: str
+) -> Lookback | None:
+    """Parse a manifest lookback field.
+
+    Accepts ``None``, a non-negative ``int`` (interpreted as business days),
+    or a mapping ``{n: <int>, unit: <bd|obs|cal|months>}``.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise ManifestError(
+            path,
+            f"{prefix} ('{name}'): 'lookback' must be a non-negative integer or "
+            f"{{n, unit}} mapping, got boolean {raw!r}",
+        )
+    if isinstance(raw, int):
+        if raw < 0:
+            raise ManifestError(
+                path,
+                f"{prefix} ('{name}'): 'lookback' must be non-negative, got {raw!r}",
+            )
+        return Lookback(raw, "bd")
+    if isinstance(raw, dict):
+        if "n" not in raw:
+            raise ManifestError(
+                path,
+                f"{prefix} ('{name}'): 'lookback' mapping must contain 'n'",
+            )
+        n = raw["n"]
+        if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+            raise ManifestError(
+                path,
+                f"{prefix} ('{name}'): 'lookback.n' must be a non-negative integer, got {n!r}",
+            )
+        unit = raw.get("unit", "bd")
+        if unit not in _VALID_LOOKBACK_UNITS:
+            raise ManifestError(
+                path,
+                f"{prefix} ('{name}'): 'lookback.unit' must be one of "
+                f"{sorted(_VALID_LOOKBACK_UNITS)}, got {unit!r}",
+            )
+        return Lookback(n, unit)
+    raise ManifestError(
+        path,
+        f"{prefix} ('{name}'): 'lookback' must be a non-negative integer or "
+        f"{{n, unit}} mapping, got {type(raw).__name__}",
     )
 
 
@@ -304,6 +362,17 @@ def _parse_dependencies(
                 path, val, prefix, calc_name, arg_name, f"params.{key}", parameters
             )
 
+        # --- frequency (optional) ---
+        dep_frequency = dep_raw.get("frequency")
+        if dep_frequency is not None:
+            if not isinstance(dep_frequency, str) or dep_frequency not in _VALID_FREQUENCIES:
+                raise ManifestError(
+                    path,
+                    f"{prefix} ('{calc_name}'): dependency '{arg_name}' "
+                    f"'frequency' must be one of {sorted(_VALID_FREQUENCIES)}, "
+                    f"got {dep_frequency!r}",
+                )
+
         # --- align (optional) ---
         align: str | ParamRef | None = None
         align_raw = dep_raw.get("align")
@@ -376,7 +445,11 @@ def _parse_dependencies(
                 )
 
         deps[arg_name] = DependencySpec(
-            source=source, params=dep_params, align=align, as_of=as_of,
+            source=source,
+            params=dep_params,
+            frequency=dep_frequency,
+            align=align,
+            as_of=as_of,
         )
 
     return deps

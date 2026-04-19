@@ -16,8 +16,9 @@ import pandas as pd
 from lattice_engine.cache.revision_log import RevisionLog
 from lattice_engine.cache.store import CacheStatus, CacheStore
 from lattice_engine.cache.watermark import WatermarkStore
+from lattice_engine.calendars import CalendarRegistry
 from lattice_engine.core.registry import CoreDataRegistry
-from lattice_engine.dag.lookback import estimate_calendar_days_for_lookback
+from lattice_engine.dag.lookback import expand_backwards
 from lattice_engine.dag.models import DAGNode, ResolvedDAG
 from lattice_engine.execution.context import LiveExecutionContext
 from lattice_engine.execution.errors import StaleDataError
@@ -37,8 +38,12 @@ class LiveStrategy(ExecutionStrategy):
         live_ctx: LiveExecutionContext,
         watermark_store: WatermarkStore | None = None,
         revision_log: RevisionLog | None = None,
+        calendars: CalendarRegistry | None = None,
     ) -> None:
-        super().__init__(cache, workers, core_data, watermark_store, revision_log)
+        super().__init__(
+            cache, workers, core_data, watermark_store, revision_log,
+            calendars=calendars,
+        )
         self._live_ctx = live_ctx
 
     # ------------------------------------------------------------------
@@ -139,9 +144,8 @@ class LiveStrategy(ExecutionStrategy):
             params_hash=node.params_hash,
             params=node.resolved_params,
             calc_pack=node.calc_pack,
+            frequency=node.frequency,
         )
-
-        lookback_days = estimate_calendar_days_for_lookback(node.lookback)
 
         # 1. Historical portion (cached, same as EOD)
         historical = pd.Series(dtype=float)
@@ -153,16 +157,16 @@ class LiveStrategy(ExecutionStrategy):
             historical, _, hist_dispatches, hist_computed, hist_dates = (
                 await self._process_historical_calc_range(
                     node, dag, node_outputs, series_id,
-                    node.output_range[0], yesterday, lookback_days,
+                    node.output_range[0], yesterday,
                 )
             )
 
         # 2. Today — compute fresh, do NOT cache
-        lookback_cal_days = estimate_calendar_days_for_lookback(node.lookback)
-        compute_start = max(
-            today - timedelta(days=lookback_cal_days),
-            node.input_range[0],
+        calendar = self._calendar_for(node)
+        expanded = expand_backwards(
+            today, node.lookback, node.frequency, calendar,
         )
+        compute_start = max(expanded, node.input_range[0])
         today_result = await self._dispatch_to_worker(
             node, dag, node_outputs, compute_start, today
         )
@@ -244,12 +248,13 @@ class LiveStrategy(ExecutionStrategy):
         self, source: str, today: date,
     ) -> pd.Series | None:
         """Check if EOD data exists in cache for today."""
-        series_id = await self._cache.get_or_create_series(
-            calc_name=source,
-            params_hash="",
-            params={},
-            calc_pack="__core__",
+        # Read-only probe — never create the series row here, which would
+        # freeze the frequency to 'D' before the real producer shows up.
+        series_id = await self._cache.get_series_id(
+            calc_name=source, params_hash="",
         )
+        if series_id is None:
+            return None
         cached = await self._cache.read(series_id, today, today)
         if cached is not None and not cached.empty:
             return cached

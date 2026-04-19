@@ -1,25 +1,54 @@
-"""Lookback heuristics and date-range utilities for the DAG resolver."""
+"""Lookback propagation primitives for the DAG resolver.
+
+The resolver uses :func:`resolve_window` to compute, for each node, the
+date range its producer(s) must supply.  The result is calendar-aware:
+the walk happens on the producer's frequency grid (daily, monthly,
+quarterly, etc.) over a named business-day calendar.
+
+Call sites that previously used the buffer heuristic
+(``estimate_calendar_days_for_lookback``) should now call
+:func:`resolve_window` or, when they only need a single anchor walked
+backwards, :func:`expand_backwards`.
+"""
 
 from __future__ import annotations
 
-import math
 from datetime import date
 
+from lattice_sdk.descriptors import Frequency, Lookback
 
-def estimate_calendar_days_for_lookback(
-    n: int,
-    buffer: float = 1.6,
-) -> int:
-    """Convert *n* business-day lookback to calendar days with a safety buffer.
+from lattice_engine.calendars import BusinessDayCalendar, walk_backwards
 
-    The weekday-only ratio is 7/5 ≈ 1.4.  The default *buffer* of 1.6
-    provides ~14 % margin on top of that for holidays.
 
-    Returns 0 when *n* ≤ 0 (no lookback needed).
+def resolve_window(
+    output_range: tuple[date, date],
+    lookback: Lookback,
+    producer_freq: Frequency,
+    calendar: BusinessDayCalendar,
+) -> tuple[date, date]:
+    """Return the date range the producer must supply for *output_range*.
+
+    Delegates to :func:`lattice_engine.calendars.walk_backwards`; the
+    returned range shares the same end date as *output_range*.
     """
-    if n <= 0:
-        return 0
-    return math.ceil(n * buffer)
+    return walk_backwards(output_range, lookback, producer_freq, calendar)
+
+
+def expand_backwards(
+    anchor: date,
+    lookback: Lookback,
+    producer_freq: Frequency,
+    calendar: BusinessDayCalendar,
+) -> date:
+    """Walk *anchor* backwards by *lookback* on *calendar*.
+
+    Convenience for call sites that only care about the start date
+    (e.g. ``compute_start = output_start - lookback`` semantics).
+    """
+    start, _ = walk_backwards(
+        (anchor, anchor), lookback, producer_freq, calendar,
+    )
+    return start
 
 
 def widen_range(

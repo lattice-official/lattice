@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
+
+from lattice_sdk.descriptors import Frequency, Lookback
 
 
 @dataclass
@@ -20,10 +22,17 @@ class DAGNode:
     resolved_params: dict[str, Any]
     params_hash: str
     calc_pack: str
-    lookback: int  # resolved (static value or from lookback_param)
+    lookback: Lookback  # resolved (static value or from lookback_param); coerced
     is_core_data: bool
+    frequency: Frequency = "D"  # output frequency; core data inherits from source config
     input_range: tuple[date, date] | None = None  # set by _propagate_lookback
     output_range: tuple[date, date] | None = None  # set by _propagate_lookback
+
+    def __post_init__(self) -> None:
+        # Accept bare ints at construction for ergonomic test fixtures;
+        # production resolver always hands in a Lookback.
+        if isinstance(self.lookback, int) and not isinstance(self.lookback, bool):
+            object.__setattr__(self, "lookback", Lookback(self.lookback, "bd"))
 
     def to_dict(self) -> dict[str, Any]:
         def _fmt(r: tuple[date, date] | None) -> list[str] | None:
@@ -35,8 +44,9 @@ class DAGNode:
             "params": self.resolved_params,
             "params_hash": self.params_hash,
             "calc_pack": self.calc_pack,
-            "lookback": self.lookback,
+            "lookback": self.lookback.to_dict(),
             "is_core_data": self.is_core_data,
+            "frequency": self.frequency,
             "input_range": _fmt(self.input_range),
             "output_range": _fmt(self.output_range),
         }
@@ -49,7 +59,7 @@ class DAGEdge:
     parent_id: str  # the node that DEPENDS ON child
     child_id: str  # the node that PROVIDES data
     arg_name: str  # function argument this feeds into
-    align: str | None = None  # "inner", "ffill", or None
+    align: str | None = None  # "inner", "asof", "upsample:ffill", "downsample:last", None
 
 
 @dataclass

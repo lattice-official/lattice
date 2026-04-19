@@ -1,42 +1,112 @@
-"""Tests for lookback heuristic and range utilities."""
+"""Tests for resolve_window + expand_backwards + widen_range."""
 
 from __future__ import annotations
 
 from datetime import date
 
-from lattice_engine.dag.lookback import estimate_calendar_days_for_lookback, widen_range
+import pytest
+
+from lattice_engine.calendars import BusinessDayCalendar
+from lattice_engine.dag.lookback import expand_backwards, resolve_window, widen_range
+from lattice_sdk.descriptors import Lookback
 
 
-class TestEstimateCalendarDays:
-    def test_zero_lookback(self) -> None:
-        assert estimate_calendar_days_for_lookback(0) == 0
+@pytest.fixture
+def cal() -> BusinessDayCalendar:
+    """Mon-Fri calendar for 2020-2028 with a couple of US-style holidays."""
+    return BusinessDayCalendar.from_holidays(
+        name="test",
+        holidays={date(2025, 1, 1), date(2025, 7, 4), date(2024, 12, 25)},
+        start=date(2020, 1, 1),
+        end=date(2028, 12, 31),
+    )
 
-    def test_negative_lookback(self) -> None:
-        assert estimate_calendar_days_for_lookback(-5) == 0
 
-    def test_small_lookback(self) -> None:
-        # 5 * 1.6 = 8.0 -> 8
-        assert estimate_calendar_days_for_lookback(5) == 8
+class TestResolveWindow:
+    def test_bd_lookback_daily_producer(self, cal: BusinessDayCalendar) -> None:
+        window = resolve_window(
+            (date(2025, 2, 3), date(2025, 2, 28)),
+            Lookback(20, "bd"),
+            "D",
+            cal,
+        )
+        # 20 bd before 2025-02-03 (skipping Jan 1 holiday).
+        assert window[1] == date(2025, 2, 28)
+        assert window[0] < window[1]
 
-    def test_typical_lookback(self) -> None:
-        # 20 * 1.6 = 32.0 -> 32
-        assert estimate_calendar_days_for_lookback(20) == 32
+    def test_zero_lookback_returns_output_range(self, cal: BusinessDayCalendar) -> None:
+        out = (date(2025, 6, 1), date(2025, 6, 30))
+        assert resolve_window(out, Lookback(0, "bd"), "D", cal) == out
 
-    def test_large_lookback(self) -> None:
-        # 60 * 1.6 = 96.0 -> 96
-        assert estimate_calendar_days_for_lookback(60) == 96
+    def test_obs_lookback_monthly_producer(self, cal: BusinessDayCalendar) -> None:
+        # 12 month-ends back from 2025-06-30 on a monthly grid.
+        window = resolve_window(
+            (date(2025, 6, 30), date(2025, 12, 31)),
+            Lookback(12, "obs"),
+            "M",
+            cal,
+        )
+        # 12 month anchors strictly before 2025-06-30: the 12th one back
+        # lands on June 2024 month-end (2024-06-28 is the Mon-Fri snap).
+        assert window[0] == date(2024, 6, 28)
 
-    def test_fractional_rounds_up(self) -> None:
-        # 7 * 1.6 = 11.2 -> ceil -> 12
-        assert estimate_calendar_days_for_lookback(7) == 12
+    def test_cal_lookback(self, cal: BusinessDayCalendar) -> None:
+        window = resolve_window(
+            (date(2025, 6, 1), date(2025, 6, 30)),
+            Lookback(30, "cal"),
+            "D",
+            cal,
+        )
+        assert window[0] == date(2025, 5, 2)  # 2025-06-01 − 30 days
+        assert window[1] == date(2025, 6, 30)
 
-    def test_custom_buffer(self) -> None:
-        # 10 * 2.0 = 20
-        assert estimate_calendar_days_for_lookback(10, buffer=2.0) == 20
+    def test_months_lookback_snaps_to_producer_anchor(
+        self, cal: BusinessDayCalendar
+    ) -> None:
+        # 6 months back from 2025-06-01 on a monthly grid.
+        window = resolve_window(
+            (date(2025, 6, 1), date(2025, 12, 31)),
+            Lookback(6, "months"),
+            "M",
+            cal,
+        )
+        # Raw: 2024-12-01 → snap forward to 2024-12-31.
+        assert window[0] == date(2024, 12, 31)
 
-    def test_lookback_one(self) -> None:
-        # 1 * 1.6 = 1.6 -> ceil -> 2
-        assert estimate_calendar_days_for_lookback(1) == 2
+    def test_leap_year_feb(self, cal: BusinessDayCalendar) -> None:
+        window = resolve_window(
+            (date(2024, 3, 1), date(2024, 3, 31)),
+            Lookback(1, "months"),
+            "M",
+            cal,
+        )
+        assert window[0] == date(2024, 2, 29)
+
+    def test_year_boundary_bd(self, cal: BusinessDayCalendar) -> None:
+        # 10 bd back from Jan 5 crosses year boundary; Jan 1 is a holiday.
+        window = resolve_window(
+            (date(2025, 1, 15), date(2025, 1, 31)),
+            Lookback(10, "bd"),
+            "D",
+            cal,
+        )
+        assert window[0] < date(2025, 1, 1)
+
+
+class TestExpandBackwards:
+    def test_anchor_only(self, cal: BusinessDayCalendar) -> None:
+        start = expand_backwards(
+            date(2025, 2, 3), Lookback(5, "bd"), "D", cal,
+        )
+        assert start < date(2025, 2, 3)
+
+    def test_zero_returns_anchor(self, cal: BusinessDayCalendar) -> None:
+        assert (
+            expand_backwards(
+                date(2025, 6, 1), Lookback(0, "bd"), "D", cal,
+            )
+            == date(2025, 6, 1)
+        )
 
 
 class TestWidenRange:

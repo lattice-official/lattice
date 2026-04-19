@@ -43,6 +43,9 @@ class CalcSeries(Base):
     cached_from: Mapped[datetime.date | None] = mapped_column(Date, nullable=True)
     cached_to: Mapped[datetime.date | None] = mapped_column(Date, nullable=True)
     as_of: Mapped[datetime.date | None] = mapped_column(Date, nullable=True)
+    frequency: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'D'")
+    )
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

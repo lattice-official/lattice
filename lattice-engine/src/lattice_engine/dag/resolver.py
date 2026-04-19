@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from datetime import date, timedelta
+from datetime import date
 from typing import Any
 
+from lattice_sdk.descriptors import Lookback
+
+from lattice_engine.calendars import CalendarRegistry, DEFAULT_CALENDAR
 from lattice_engine.core.registry import CoreDataRegistry
 from lattice_engine.dag.errors import (
     CycleDetectedError,
@@ -13,7 +16,7 @@ from lattice_engine.dag.errors import (
     UnknownCalculationError,
 )
 from lattice_engine.dag.hashing import compute_params_hash
-from lattice_engine.dag.lookback import estimate_calendar_days_for_lookback, widen_range
+from lattice_engine.dag.lookback import resolve_window, widen_range
 from lattice_engine.dag.models import DAGEdge, DAGNode, ResolvedDAG
 from lattice_engine.registry.models import (
     CalculationEntry,
@@ -59,9 +62,11 @@ class DAGResolver:
         self,
         registry: FunctionRegistry,
         core_data: CoreDataRegistry,
+        calendars: CalendarRegistry | None = None,
     ) -> None:
         self._registry = registry
         self._core_data = core_data
+        self._calendars = calendars
 
     def resolve(
         self,
@@ -133,6 +138,7 @@ class DAGResolver:
             calc_pack=entry.calc_pack,
             lookback=lookback,
             is_core_data=False,
+            frequency=entry.frequency,
         )
         nodes[node_id] = node
 
@@ -173,8 +179,9 @@ class DAGResolver:
                 resolved_params={},
                 params_hash=params_hash,
                 calc_pack="__core__",
-                lookback=0,
+                lookback=Lookback(0, "bd"),
                 is_core_data=True,
+                frequency="D",
             )
         return node_id
 
@@ -204,13 +211,20 @@ class DAGResolver:
     def _resolve_lookback(
         entry: CalculationEntry,
         resolved_params: dict[str, Any],
-    ) -> int:
-        """Determine the lookback for a calculation."""
+    ) -> Lookback:
+        """Determine the lookback for a calculation.
+
+        Returns a ``Lookback`` (never ``None``) — missing/unset lookbacks
+        collapse to ``Lookback(0, "bd")`` for uniform downstream handling.
+        ``lookback_param`` values are always interpreted as business days
+        (the unit is a declaration-time property, not a runtime one).
+        """
         if entry.lookback is not None:
             return entry.lookback
         if entry.lookback_param is not None:
-            return int(resolved_params[entry.lookback_param])
-        return 0
+            n = int(resolved_params[entry.lookback_param])
+            return Lookback(n, "bd")
+        return Lookback(0, "bd")
 
     # ------------------------------------------------------------------
     # Dependency resolution
@@ -308,6 +322,33 @@ class DAGResolver:
     # Lookback propagation
     # ------------------------------------------------------------------
 
+    # ------------------------------------------------------------------
+    # Calendar lookup
+    # ------------------------------------------------------------------
+
+    def _calendar_for(self, node: DAGNode) -> Any:
+        """Return the calendar to use for *node*.
+
+        For production the registry is populated at app startup.  When a
+        resolver is constructed without a registry (unit tests), fall
+        back to an on-the-fly Mon-Fri calendar spanning a wide horizon.
+        """
+        if self._calendars is not None:
+            return self._calendars.get(DEFAULT_CALENDAR)
+        # Legacy/test fallback: Mon-Fri over a 20-year window centred on
+        # the node's output range.
+        from datetime import date as _date
+        from lattice_engine.calendars import BusinessDayCalendar
+        assert node.output_range is not None
+        start_year = node.output_range[0].year - 10
+        end_year = node.output_range[1].year + 10
+        return BusinessDayCalendar.from_holidays(
+            name="__synthetic__",
+            holidays=set(),
+            start=_date(start_year, 1, 1),
+            end=_date(end_year, 12, 31),
+        )
+
     def _propagate_lookback(
         self,
         nodes: dict[str, DAGNode],
@@ -325,12 +366,17 @@ class DAGResolver:
         for node_id in reversed(execution_order):
             node = nodes[node_id]
 
-            # Compute input range by expanding backward by lookback
-            lookback_days = estimate_calendar_days_for_lookback(node.lookback)
+            # Compute input range by expanding backward by lookback.
+            # Uses the named calendar for the node's frequency.  When no
+            # CalendarRegistry is wired (legacy tests), fall through to
+            # a synthetic Mon-Fri calendar generated on the fly.
             assert node.output_range is not None
-            node.input_range = (
-                node.output_range[0] - timedelta(days=lookback_days),
-                node.output_range[1],
+            calendar = self._calendar_for(node)
+            node.input_range = resolve_window(
+                node.output_range,
+                node.lookback,
+                node.frequency,
+                calendar,
             )
 
             # Set each child's output_range to cover this node's input_range

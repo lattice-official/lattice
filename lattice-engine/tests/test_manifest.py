@@ -64,8 +64,10 @@ class TestValidManifest:
         _, entries = parse_manifest(FIXTURES / "valid_manifest.yaml")
         rv = entries[1]
 
+        from lattice_sdk.descriptors import Lookback
+
         assert rv.name == "realized_vol"
-        assert rv.lookback == 252
+        assert rv.lookback == Lookback(252, "bd")
         assert rv.lookback_param is None
 
         dep = rv.dependencies["rates"]
@@ -106,9 +108,11 @@ class TestValidManifest:
             FIXTURES / "valid_manifest_no_requires_python.yaml"
         )
 
+        from lattice_sdk.descriptors import Lookback
+
         assert pack_info.requires_python is None
         assert len(entries) == 1
-        assert entries[0].lookback == 10
+        assert entries[0].lookback == Lookback(10, "bd")
 
     def test_params_default_to_empty_dict(self) -> None:
         """When 'params' is omitted from a dependency, it defaults to {}."""
@@ -191,10 +195,12 @@ class TestInvalidManifest:
             "  - name: bad\n"
             "    lookback: -5\n"
         )
-        with pytest.raises(ManifestError, match="non-negative integer"):
+        with pytest.raises(ManifestError, match="non-negative"):
             parse_manifest(bad)
 
     def test_lookback_zero_is_valid(self, tmp_path: Path) -> None:
+        from lattice_sdk.descriptors import Lookback
+
         good = tmp_path / "good.yaml"
         good.write_text(
             "calc_pack:\n"
@@ -206,7 +212,7 @@ class TestInvalidManifest:
             "    lookback: 0\n"
         )
         _, entries = parse_manifest(good)
-        assert entries[0].lookback == 0
+        assert entries[0].lookback == Lookback(0, "bd")
 
     def test_lookback_bool_rejected(self, tmp_path: Path) -> None:
         """YAML true/false are booleans, not integers — should be rejected."""
@@ -220,7 +226,7 @@ class TestInvalidManifest:
             "  - name: boolish\n"
             "    lookback: true\n"
         )
-        with pytest.raises(ManifestError, match="non-negative integer"):
+        with pytest.raises(ManifestError, match="non-negative|got boolean"):
             parse_manifest(bad)
 
 
@@ -280,7 +286,7 @@ class TestAlignParsing:
         _, entries = parse_manifest(FIXTURES / "valid_manifest_align.yaml")
         rvm = entries[1]  # rate_vs_macro
         assert rvm.dependencies["rate"].align == "inner"
-        assert rvm.dependencies["macro"].align == "ffill"
+        assert rvm.dependencies["macro"].align == "asof"
 
     def test_parse_align_param_ref(self) -> None:
         _, entries = parse_manifest(FIXTURES / "valid_manifest_align.yaml")

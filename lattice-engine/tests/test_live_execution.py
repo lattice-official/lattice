@@ -19,9 +19,15 @@ import pytest_asyncio
 from lattice_engine.cache.store import CacheStatus, CacheStore
 from lattice_engine.core.live_store import LiveDataStore
 from lattice_engine.core.staleness import StalenessConfig, StalenessManager
+import math
+
 from lattice_engine.dag.hashing import compute_params_hash
-from lattice_engine.dag.lookback import estimate_calendar_days_for_lookback
 from lattice_engine.dag.models import DAGEdge, DAGNode, ResolvedDAG
+
+
+def estimate_calendar_days_for_lookback(n: int) -> int:
+    """Legacy bd→calendar-day heuristic (kept here for stale test fixtures)."""
+    return 0 if n <= 0 else math.ceil(n * 1.6)
 from lattice_engine.execution.context import LiveExecutionContext
 from lattice_engine.execution.engine import ExecutionEngine
 from lattice_engine.execution.errors import StaleDataError

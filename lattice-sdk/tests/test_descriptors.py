@@ -106,9 +106,21 @@ class TestDep:
         d = Dep("src", align="inner")
         assert d.align == "inner"
 
-    def test_align_ffill(self) -> None:
-        d = Dep("src", align="ffill")
-        assert d.align == "ffill"
+    def test_align_asof(self) -> None:
+        d = Dep("src", align="asof")
+        assert d.align == "asof"
+
+    def test_align_upsample_ffill(self) -> None:
+        d = Dep("src", align="upsample:ffill")
+        assert d.align == "upsample:ffill"
+
+    def test_align_downsample_last(self) -> None:
+        d = Dep("src", align="downsample:last")
+        assert d.align == "downsample:last"
+
+    def test_align_bare_ffill_rejected(self) -> None:
+        with pytest.raises(ValueError, match="align"):
+            Dep("src", align="ffill")
 
     def test_align_param(self) -> None:
         d = Dep("src", align=Param("align_mode"))
@@ -132,13 +144,13 @@ class TestDep:
 
     def test_equality_includes_align(self) -> None:
         assert Dep("src", align="inner") == Dep("src", align="inner")
-        assert Dep("src", align="inner") != Dep("src", align="ffill")
+        assert Dep("src", align="inner") != Dep("src", align="asof")
         assert Dep("src", align="inner") != Dep("src")
 
     def test_align_with_params(self) -> None:
-        d = Dep(Param("source"), align="ffill", window=Param("w"))
+        d = Dep(Param("source"), align="asof", window=Param("w"))
         assert d.source == Param("source")
-        assert d.align == "ffill"
+        assert d.align == "asof"
         assert d.params == {"window": Param("w")}
 
 
